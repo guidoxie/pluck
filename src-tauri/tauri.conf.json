@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "pluck",
+  "productName": "Pluck",
   "version": "0.1.0",
   "identifier": "com.code2mato.pluck",
   "build": {
@@ -10,15 +10,40 @@
     "frontendDist": "../dist"
   },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [
       {
-        "title": "pluck",
-        "width": 800,
-        "height": 600
+        "label": "settings",
+        "title": "Pluck 设置",
+        "width": 620,
+        "height": 570,
+        "minWidth": 540,
+        "minHeight": 500,
+        "center": true,
+        "visible": false,
+        "focus": false
+      },
+      {
+        "label": "popup",
+        "title": "Pluck",
+        "acceptFirstMouse": true,
+        "width": 440,
+        "height": 340,
+        "visible": false,
+        "focus": false,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'",
+      "devCsp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost ws://localhost:1420; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'"
     }
   },
   "bundle": {

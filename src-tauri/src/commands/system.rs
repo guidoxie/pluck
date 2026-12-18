@@ -1,0 +1,96 @@
+use crate::{
+    config::{self, SavedSettings, Settings},
+    macos::accessibility,
+    shortcut::ShortcutStateInfo,
+    windows::{self, Popup},
+};
+use serde::Serialize;
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_opener::OpenerExt;
+
+#[tauri::command]
+pub async fn get_settings(window: WebviewWindow) -> Result<SavedSettings, String> {
+    super::require_window(&window, "settings")?;
+    config::load(window.app_handle().clone())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn save_settings(
+    window: WebviewWindow,
+    settings: Settings,
+    api_key: Option<String>,
+) -> Result<SavedSettings, String> {
+    super::require_window(&window, "settings")?;
+    config::save(window.app_handle().clone(), settings, api_key)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    trusted: bool,
+    shortcut_error: Option<String>,
+}
+
+#[tauri::command]
+pub fn get_status(shortcut: State<'_, ShortcutStateInfo>) -> Status {
+    Status {
+        trusted: accessibility::is_trusted(),
+        shortcut_error: shortcut.error.clone(),
+    }
+}
+
+#[tauri::command]
+pub fn open_settings(app: AppHandle) -> Result<(), String> {
+    windows::settings(&app).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn open_accessibility(app: AppHandle) -> Result<(), String> {
+    app.opener()
+        .open_url(
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+            None::<&str>,
+        )
+        .map_err(|_| "无法打开系统设置，请前往“隐私与安全性 → 辅助功能”。".into())
+}
+
+#[tauri::command]
+pub fn popup_ready(window: WebviewWindow, popup: State<'_, Popup>) -> Result<(), String> {
+    super::require_window(&window, "popup")?;
+    popup.ready.send_replace(true);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_popup_pinned(
+    window: WebviewWindow,
+    popup: State<'_, Popup>,
+    pinned: bool,
+) -> Result<(), String> {
+    super::require_window(&window, "popup")?;
+    popup.set_pinned(pinned);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn hide_popup(window: WebviewWindow) -> Result<(), String> {
+    super::require_window(&window, "popup")?;
+    windows::hide(window.app_handle()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn copy_result(window: WebviewWindow, text: String) -> Result<(), String> {
+    super::require_window(&window, "popup")?;
+    let app = window.app_handle().clone();
+    let state = window.state::<ShortcutStateInfo>();
+    let _guard = state.clipboard.lock().await;
+    tokio::task::spawn_blocking(move || app.clipboard().write_text(text))
+        .await
+        .map_err(|_| "无法执行复制。")?
+        .map_err(|_| "无法写入剪贴板。".into())
+}

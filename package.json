@@ -13,22 +13,27 @@
     "lint:fix": "biome check --write && cargo fmt --manifest-path src-tauri/Cargo.toml",
     "format": "biome format --write && cargo fmt --manifest-path src-tauri/Cargo.toml",
     "check": "bun run check:web && bun run check:rust",
-    "check:web": "bun run lint:web && bun run build",
+    "check:web": "bun run lint:web && bun test tests && bun run build",
     "check:rust": "bun run lint:rust && cargo test --manifest-path src-tauri/Cargo.toml",
     "tauri": "tauri"
   },
   "dependencies": {
+    "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-opener": "^2",
+    "lucide-react": "^1.94.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "@tauri-apps/api": "^2",
-    "@tauri-apps/plugin-opener": "^2"
+    "react-markdown": "^10.1.0",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
+    "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^6.0.2",
+    "tailwindcss": "^4.3.5",
     "typescript": "~6.0.3",
     "vite": "^8.0.16"
   }

@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "popup-titlebar",
+  "description": "Start a native title bar drag, with positioning for inputs without a held mouse button.",
+  "windows": ["popup"],
+  "permissions": [
+    "core:window:allow-start-dragging",
+    "core:window:allow-outer-position",
+    "core:window:allow-scale-factor",
+    "core:window:allow-set-position"
+  ]
+}
