@@ -24,7 +24,7 @@
 
 ## Tauri 多窗口与流式状态
 
-- `toolbar`、`popup`、`settings` 是**各自独立的 WebView 运行时**，Zustand 内存状态不会跨窗口自动同步；跨窗口共享配置以 Rust / `tauri-plugin-store` 为单一真相，通过 Tauri Event 通知各窗口刷新。
+- `toolbar`、`popup`、`settings` 是**各自独立的 WebView 运行时**，Zustand 内存状态不会跨窗口自动同步。共享配置由 Rust 统一管理，通过定向 Tauri 事件通知相关窗口刷新，禁止广播完整配置或脚本源码。
 - 订阅 AI 流式事件（`pluck:stream-chunk` / `done` / `error`）时，必须按当前 `requestId` 过滤，忽略已取消或过期请求的分片，防止快速连续划词时内容串台。
 - 读取 Zustand 状态使用细粒度选择器（`useStore((s) => s.field)`），避免订阅整个 store 导致流式输出逐字到达时整棵组件树高频重渲染。
 

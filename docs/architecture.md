@@ -2,9 +2,9 @@
 
 > Bundle Identifier：`com.code2mato.pluck`
 >
-> 目标平台：macOS（Apple Silicon `arm64`），超轻量、常驻菜单栏的 AI 划词与摘录工具。
+> 目标平台：macOS（Apple Silicon `arm64`），常驻菜单栏的划词工具，支持 AI 动作和本地工具动作。
 >
-> 前六节描述初始骨架与目标架构。当前实现范围见[第 7 节](#7-分阶段实现路线)，启动步骤见 [README](../README.md)。
+> 当前实现到 M2。分阶段范围见[第 7 节](#7-分阶段实现路线)，启动步骤见 [README](../README.md)。
 
 ---
 
@@ -21,73 +21,92 @@
 | **已预装插件**        | `tauri-plugin-opener`（`@tauri-apps/plugin-opener`）                                      |
 | **已存在文档结构**    | `AGENTS.md`、`docs/agents/`（后续架构/ADR 可沿用 `docs/` 布局）                           |
 
-### 接下来需按阶段补装的依赖
+### 关键依赖
 
 - **前端 UI（M1）**
   - `tailwindcss` + `@tailwindcss/vite`（适配 Vite 8，写悬浮条与卡片极快）
   - `lucide-react`（图标）
-  - `react-markdown`（AI 流式 Markdown 渲染）
+  - `react-markdown` 和 `remark-gfm`（AI 流式 Markdown 渲染，支持表格）
   - `zustand`（轻量配置与流式状态管理）
 - **Tauri v2 官方插件**
   - `tauri-plugin-global-shortcut`：全局快捷键触发（M1 核心）
-  - `tauri-plugin-store`：本地持久化配置（Provider、动作 Prompt、快捷键、应用黑名单）
   - `tauri-plugin-clipboard-manager`：剪贴板兜底读写
   - `tauri-plugin-autostart`：开机自启（M3）
   - `tauri-plugin-sql`：SQLite 本地存储历史与生词本（M3 可选）
 - **Rust 侧依赖**
+  - `serde_json` 和 `tempfile` 用于在应用数据目录中读取配置和原子替换文件
   - `tokio`（`process` / `io-util` / `sync` / `time`）+ `reqwest`（`stream` / `json`）：在 Rust 侧统一处理 HTTP SSE 与本地 CLI 子进程流式输出，彻底规避 WebView CORS
   - `tauri` 需开启 `tray-icon` 与 `macos-private-api`（透明窗 / `NSPanel` 所需）feature
   - `get-selected-text`（或自封装 macOS `AXUIElement` + `Cmd+C` 无损兜底）：读取前台 App 选中文本
-  - `tauri-nspanel`（M2）：将悬浮窗转为原生 `NSPanel`，实现**不抢焦点 + 覆盖全屏应用桌面**
-  - `core-graphics` / `rdev`（M2）：全局鼠标划词监听与防误触
+  - `objc2-app-kit` 和 `block2`（M2）用于原生 `NSPanel` 及浮条可见期间的外部点击和按键处理
+  - `rquickjs`（M2）在独立子进程中运行用户脚本，限制引擎内存及执行时间
 
 ---
 
 ## 2. 多窗口架构设计
 
-为了做到**毫秒级弹出**，悬浮窗口采用**预创建并隐藏（Pre-warm）**策略，而不是每次划词时临时新建 WebView。
+三个窗口均在启动时预创建并隐藏，划词时复用已完成事件订阅的窗口。
 
 全应用由 **3 个窗口 + 1 个菜单栏托盘** 组成（前端沿用单一 Vite 入口 `src/main.tsx`，通过 `getCurrentWebviewWindow().label` 路由到对应视图）：
 
-1. **`toolbar`（划词迷你浮条）**
-   - 形态：无边框、透明背景、圆角胶囊条，放置高频动作图标（翻译 / 解释 / 总结 / 润色 / 复制）。
-   - 行为：转为 `NSPanel`，弹出时**不抢当前应用焦点**；点击外部或按键自动隐藏。
-2. **`popup`（AI 结果卡片）**
-   - 形态：无边框透明底 + 卡片阴影，固定宽度、内容区域可滚动。
-   - 行为：实时渲染流式 Markdown 输出，支持「钉住（Pin）」「停止生成」「重新生成」「复制」「收藏」；未钉住时点击外部自动隐藏。
-3. **`settings`（主设置与历史窗口，可复用或替换当前默认的 `main` 窗口）**
-   - 形态：标准 macOS 窗口，默认隐藏；通过菜单栏托盘打开。
+1. **`toolbar`（划词浮条）**
+   - 形态：浮条按设置顺序展示前四个已启用的动作，右侧固定显示「…」。更多菜单在省略号下方展开，先列出其余动作，底部提供「在此应用中禁用」和「更多设置…」。菜单与浮条共用透明窗口，分别测量和绘制。保持浮条位置不变，屏幕右侧空间不足时菜单左移，下方空间不足时向上展开。
+   - 行为：由原生 `NSPanel` 承载，弹出时不抢当前应用焦点。仅在浮条可见时观察外部点击和按键以收起浮条，不用这些事件读取选区。
+2. **`popup`（结果卡片）**
+   - 形态：透明无边框窗口，初始尺寸 440 × 340，最小尺寸 360 × 240。拖动标题栏移动窗口，拖动边缘或四角调整大小。复用窗口时沿用上次尺寸，换到较小的屏幕时按可用区域缩小。
+   - 内容：AI 结果与试运行共用 Markdown 渲染器，表格过宽时独立横向滚动。链接与图片不激活，原始 HTML 不执行。复制时保留模型返回的原文。
+   - 行为：一次只展示一个动作的结果，换动作需重新划词。AI 动作流式显示 Markdown，本地工具动作显示文本。支持钉住、复制和重新执行当前动作，生成期间可停止。未钉住时点击外部自动隐藏。后续支持收藏。
+3. **`settings`（主设置窗口）**
+   - 形态：标准 macOS 窗口，默认隐藏；通过菜单栏托盘打开。M2 的「动作」列表统一管理预置动作和自定义动作。
    - 行为：点左上角关闭按钮时拦截 `CloseRequested`，**仅隐藏窗口，不退出应用进程**。
 4. **菜单栏托盘（Tray）**
    - 启动时设置 `ActivationPolicy::Accessory` 隐藏 Dock 图标，仅常驻顶部菜单栏。
-   - 菜单项：打开设置、暂停/恢复自动划词、检查辅助功能权限、退出 Pluck。
+   - 菜单项：打开设置、检查辅助功能权限、退出 Pluck。
 
-> **配置改动提醒**：
->
-> - `src-tauri/tauri.conf.json`：把当前单窗口 `main` 扩展为 `settings`、`popup`、`toolbar`（后两个初始 `visible: false`、`decorations: false`、`transparent: true`、`alwaysOnTop: true`），并开启 `"app": { "macOSPrivateApi": true }`。
-> - `src-tauri/capabilities/default.json`：当前只授权了 `"windows": ["main"]`，新增窗口后务必把 `settings` / `popup` / `toolbar` 和新插件权限一并加入。
+三个窗口只获准订阅和取消订阅事件，`popup` 另有拖动和定位权限。命令入口按窗口标识检查调用方。浮条不接收模型凭据或脚本源代码。
+
+Rust 直接管理应用数据目录下的 `settings.json`，沿用 `actions-v2` 键。只有设置窗口可读取和保存完整配置。保存设置和追加黑名单都通过同一把锁串行执行，先在同一目录写入私有临时文件，替换成功后再更新缓存。写入失败时保留上次配置并回滚对应的钥匙串变更。跨窗口通知只定向发送必要字段，避免通过 `store://change` 广播用户脚本。
 
 ---
 
 ## 3. 核心交互与数据流
 
-```text
-用户选中文本（M1: 按全局快捷键 / M2: 鼠标划词抬起）
-       │
-       ▼
-[Rust 系统层]
-  1. 校验前台 App 是否在黑名单（如密码管理器 / 游戏 / 绘图软件）
-  2. 读取选区（直接读取 → 按范围读取 → 按需启用辅助功能树并重试 → 备份、复制、校验与还原）
-  3. 读取鼠标当前坐标（完成多屏与 Retina 缩放比换算及屏幕边界防溢出钳制）
-  4. 定位并显示预热好的 toolbar（M1 先直接显示 popup）
-  5. 向 popup 发送 pluck:selection，包含 { text, sourceApp, actionId, requiresConfirmation }
-       │
-       ▼
-[React 前端层]
-  6. 清空旧内容。requiresConfirmation 必须为布尔值，为 true 时先展示本地预览，等待用户确认
-  7. 调用 start_ai_stream({ requestId, text, confirmed })，由 Rust 复核当前选区与确认状态
-  8. 监听统一流式事件逐块渲染 Markdown
-```
+### M2 划词与执行
+
+**选中文字 → 按 `Option+D` → 在浮条中选择动作 → 查看结果卡片。**
+
+`Option+D` 是调出浮条的唯一入口。仅选中文字时，Pluck 不读取选区、不显示浮条，也不会清空已钉住的结果。
+
+1. 按下快捷键时，取消上次请求并清空旧结果，包括已钉住的结果。先检查前台应用是否在黑名单中，命中时不读取选区、不模拟复制。
+2. 通过辅助功能读取选区，必要时沿用第 6 节的剪贴板兜底。明确为空时停止。读取到文字后，所有应用统一显示动作浮条，不展示原文或选区确认提示。此时不请求模型，也不运行脚本。
+3. 用户点击动作后，浮条收起，结果卡片展示该动作的输出。要换动作，需对选区再次按 `Option+D`。M2 不支持模型自行调用工具或串联多个动作。
+
+获得辅助功能权限后，无需先保存模型配置即可划词并使用本地工具。用户选择 AI 动作后才检查对应模型服务。未配置时引导用户打开设置，配置完成后需重新划词，不补发原文。
+
+### M2 动作管理与试运行
+
+- 动作有两个独立属性。来源决定能否恢复或删除，执行方式决定编辑系统提示词还是脚本。预置动作和自定义动作均可编辑、复制、排序和停用。预置动作可恢复初始内容，自定义动作可删除。
+- 预置 AI 动作为「翻译」「解释」「总结」「润色」，预置本地工具动作为「时间戳转日期」「格式化 JSON」。
+- 本地工具编辑器预填 `function transform(text) { … }` 函数框架。每次执行只接收文本并返回文本，不保留前一次的变量，遵循[本地工具隔离决策](adr/0002-isolate-local-tool-actions.md)。
+- 两类动作均可在设置中手动试运行。用户输入样例并点击试运行后查看结果或错误。AI 动作的试运行按钮标明接收样例的模型服务。
+
+### 跨窗口协议
+
+- 浮条完成订阅后调用 `toolbar_ready({ ready: true })`，失败时先清理监听，分别等待 250 毫秒和 1 秒重试。仍失败则报告 `ready: false`。结果卡片使用 `popup_ready` 报告就绪。
+- 按下快捷键时只重载初始化失败的窗口。Rust 最多等待两个窗口 5 秒，核对前台应用和划词序号后才发送事件。浮条不可用时由结果卡片提示重试，卡片也不可用时通过 `pluck:window-error` 在设置页提示。重试需重新划词，旧选区不会补发。
+- `pluck:toolbar` 的载荷为 `{ selectionId, actions: [{ id, label, kind }], sourceApp, canDisableApp }`，不包含选区原文。`size_toolbar` 接收浮条尺寸和可选菜单尺寸及按钮位置，返回两者在窗口内的偏移和菜单可用高度。
+- `disable_source_app({ selectionId })` 只使用读取选区时保存的应用标识，追加到黑名单后以 `pluck:app-disabled` 通知设置窗口。
+- `choose_action({ selectionId, actionId })` 校验划词序号、非空原文和动作启用状态。用户只能选择一次。关闭浮条会使本次选择失效，`pluck:toolbar-hidden` 清空界面。
+- Rust 将 `pluck:selection` 定向发送给 `popup`，内容为 `{ selectionId, actionId, label, kind, text, sourceApp }`。卡片只用 `start_action({ selectionId, requestId })` 开始或重试已选动作，原文和可执行配置均由 Rust 持有。
+- 缺少模型服务时，`pluck:provider-needed` 携带 `{ actionId }` 打开设置。默认服务缺失时值为 `null`，指定服务失效时定位到对应动作。保存配置后取消旧任务，使之前的选区失效。
+- 设置窗口用 `reserve_trial` 同步登记试运行，再调用 `test_action`，通过 `cancel_test_action` 停止。停止失败后保留请求标识，可重试停止或等待原任务完成。试运行与结果卡片的请求独立取消。
+- 仅 `popup` 可调用 `resize_popup`。前端按帧合并拖动，提交抓取边缘、初始尺寸与屏幕坐标位移。Rust 在主线程按窗口最小尺寸和当前屏幕工作区限制变化，一次更新位置与尺寸，保持拖动边的对侧不动。
+
+### 本地工具执行
+
+主进程启动同一可执行文件的 `--pluck-tool-worker` 分支，通过标准输入传入脚本和文字。子进程清空继承的环境，在初始化 Tauri 前创建全新的 QuickJS 运行时。脚本源码和输入文本分开传递，原文只作为函数参数。只接受非空白字符串，结果按纯文本显示并复制。
+
+脚本、输入、输出的上限分别为 128 KiB、1 MiB、2 MiB。引擎内存上限 24 MiB，栈上限 512 KiB，执行限时 1 秒。部分内置操作无法即时中断，执行结束后再次检查耗时，达到时限即丢弃结果并报告超时。父进程对收发和等待另设 2 秒超时，用户取消或超时时终止并回收子进程。
 
 ---
 
@@ -100,51 +119,20 @@
 - `pluck:stream-chunk`：`{ requestId, delta }`
 - `pluck:stream-done`：`{ requestId }`
 - `pluck:stream-error`：`{ requestId, message }`
-- 取消机制：前端调用 `invoke("cancel_ai_stream", { requestId })` 时，HTTP 取消 Future，CLI 直接 `kill` 子进程。
+- 取消机制：前端调用 `cancel_action({ requestId })` 时，取消 HTTP 请求或终止并回收对应子进程。本地工具也复用这些事件，成功时一次返回完整文本。
 
-### 支持两类 Provider（可按动作分别绑定）
+### 支持两类 Provider（可按 AI 动作分别绑定）
 
 1. **`openai-compatible`（HTTP API）**：兼容 OpenAI / DeepSeek / 豆包 / 本地 Ollama（`http://127.0.0.1:11434/v1`）等，走 Rust 侧 `reqwest` SSE 流式解析，无 CORS 问题。
-2. **`cli`（本地命令行工具，免配 API Key）**：直接复用本机已登录的 `claude`、`gemini`、`codex`、`ollama` 或自定义脚本，通过 `tokio::process::Command` 拉起子进程并实时转发 `stdout`。
+2. **`claude`（Claude 命令行工具）**：使用 `tokio::process::Command` 直接启动已登录的 Claude，禁用工具和会话持久化，解析流式输出。支持配置可执行文件路径和可选模型名。
 
-配置示例：
+M2 支持同时保存多套有名称的模型服务，包括多套使用相同接口的配置。服务不区分翻译、总结等用途。各套配置独立保存地址和模型名，密钥按服务分别存入钥匙串并[校验服务地址](adr/0001-bind-key-to-service.md)。
 
-```json
-{
-  "providers": [
-    {
-      "id": "claude-cli-fast",
-      "name": "Claude CLI (快速)",
-      "type": "cli",
-      "command": "/opt/homebrew/bin/claude",
-      "args": ["-p", "--model", "haiku", "--output-format", "stream-json"],
-      "inputMode": "stdin",
-      "timeoutSec": 30
-    },
-    {
-      "id": "ollama-local",
-      "name": "Ollama (本地零延迟)",
-      "type": "openai-compatible",
-      "baseUrl": "http://127.0.0.1:11434/v1",
-      "model": "qwen2.5:7b"
-    }
-  ],
-  "actions": [
-    {
-      "id": "translate",
-      "label": "翻译",
-      "providerId": "ollama-local",
-      "prompt": "将以下内容翻译为自然流畅的中文，只输出译文：\n\n{{text}}"
-    },
-    {
-      "id": "explain",
-      "label": "解释",
-      "providerId": "claude-cli-fast",
-      "prompt": "简明扼要地解释以下内容的核心含义：\n\n{{text}}"
-    }
-  ]
-}
-```
+创建 AI 动作只需填写名称和系统提示词。用户可按名称指定服务，未指定时跟随默认模型服务。指定的服务失效时提示重新选择，不自动改发其他服务。
+
+选区原文作为独立的用户消息传入，系统提示词不做 `{{text}}` 插值。OpenAI 兼容接口分别使用 `system` 和 `user` 消息，Claude 命令行分别通过 `--system-prompt` 和标准输入接收，原文前不再追加固定的翻译指令。
+
+例如，默认服务是「本机模型」，「翻译」跟随默认服务，「总结」固定使用「云端模型」。更换默认服务只影响翻译。删除「云端模型」后，总结动作会提示重新选择服务，原文不会转交本机模型。
 
 ### 本地 CLI 模式避坑约束
 
@@ -169,9 +157,9 @@ pluck/
 ├── src/
 │   ├── main.tsx                  # [已有] 改造为按窗口 label 分发视图
 │   ├── windows/                  # [新增]
-│   │   ├── ToolbarWindow.tsx     #   划词迷你浮条 (M2)
-│   │   ├── PopupWindow.tsx       #   AI 流式结果卡片 (M1)
-│   │   └── SettingsWindow.tsx    #   Provider、动作与历史设置页 (M1)
+│   │   ├── ToolbarWindow.tsx     #   划词浮条 (M2)
+│   │   ├── PopupWindow.tsx       #   动作结果卡片
+│   │   └── SettingsWindow.tsx    #   模型服务、动作与应用黑名单
 │   ├── components/               # [新增] Markdown 渲染、按钮等通用 UI
 │   ├── services/                 # [新增] Tauri invoke/listen 类型安全封装
 │   └── stores/                   # [新增] 配置与动作状态
@@ -182,6 +170,11 @@ pluck/
     └── src/
         ├── main.rs               # [已有]
         ├── lib.rs                # [已有] 注册插件、托盘、预热窗口与命令
+        ├── actions.rs            #   选区、动作选择与执行分派
+        ├── streams.rs            #   结果卡片、试运行及任务取消
+        ├── config/               #   预置动作、配置校验与密钥变更
+        ├── tools.rs              #   本地工具子进程与脚本运行时
+        ├── tools/                #   预置脚本
         ├── tray.rs               # [新增] 菜单栏托盘
         ├── windows.rs            # [新增] 窗口预热、多屏防越界定位、显隐控制
         ├── macos/                # [新增]
@@ -189,11 +182,12 @@ pluck/
         │   ├── accessibility.rs  #   辅助功能权限检测 + 引导跳转系统设置
         │   ├── selection.rs      #   选区文本读取（AX API + 剪贴板无损兜底）
         │   ├── popup.rs          #   结果卡片在全屏桌面上的可见性
-        │   ├── panel.rs          #   (M2) NSPanel 封装（不抢焦点、全屏置顶）
-        │   └── monitor.rs        #   (M2) 全局鼠标划词监听与防误触过滤
+        │   ├── resize.rs         #   结果卡片的边缘与角落缩放
+        │   └── panel.rs          #   (M2) NSPanel 封装（不抢焦点、全屏置顶）
         └── commands/             # [新增]
             ├── mod.rs
-            ├── ai.rs             #   统一流式 AI Provider（HTTP SSE + 本地 CLI）
+            ├── ai.rs             #   执行动作、试运行与取消
+            ├── toolbar.rs        #   浮条就绪、尺寸、选择与关闭
             └── system.rs         #   系统权限、CLI 路径检测等指令
 ```
 
@@ -201,11 +195,11 @@ pluck/
 
 ## 6. macOS 开发核心避坑清单
 
-1. **辅助功能权限（Accessibility）**：读取选区和全局鼠标监听都需要用户授予「系统设置 → 隐私与安全性 → 辅助功能」权限；启动时通过 `AXIsProcessTrustedWithOptions` 检测并引导授权。
+1. **辅助功能权限（Accessibility）**：读取选区需要用户授予「系统设置 → 隐私与安全性 → 辅助功能」权限。通过 `AXIsProcessTrustedWithOptions` 检测并引导授权。
 2. **剪贴板无损兜底**：模拟 `Cmd+C` 前按项备份每种格式的数据与 `changeCount`。在主线程访问 AppKit，等待复制与焦点检查在后台完成。临时缺失的格式在所有者不变时重试一次。仅对自动生成、临时内容、浏览器智能粘贴这三种标记允许无载荷，保留标记本身。受保护或无法备份的内容阻止模拟复制，检测到并发更新时不覆盖新内容。
-3. **全屏覆盖与键盘焦点**：置顶层级只控制同一桌面内的顺序。预热时仅为结果卡片配置 `CanJoinAllSpaces` 和 `FullScreenAuxiliary`，macOS 13 及以上再加 `CanJoinAllApplications`，允许它出现在其他应用的全屏桌面。卡片显示时仍获取键盘焦点，支持 `Esc` 和失焦隐藏。M2 再为不激活应用的悬浮交互引入 `NSPanel`。
+3. **全屏覆盖与键盘焦点**：置顶层级只控制同一桌面内的顺序。预热时仅为结果卡片配置 `CanJoinAllSpaces` 和 `FullScreenAuxiliary`，macOS 13 及以上再加 `CanJoinAllApplications`，允许它出现在其他应用的全屏桌面。卡片显示时仍获取键盘焦点，支持 `Esc` 和失焦隐藏。M2 的浮条通过 `objc2-app-kit` 直接构造不激活应用的 `NSPanel`，沿用相同的全屏桌面规则。
 4. **多显示器与 Retina 坐标**：统一处理物理像素与逻辑像素（`scale_factor`）及屏幕边界钳制，防止悬浮窗在屏幕边缘被裁切。
-5. **自动划词防误触（M2）**：鼠标按下到抬起需校验拖拽距离阈值（或短时双击）、排除拖拽标题栏/滚动条场景，并支持按 Bundle ID 配置应用黑名单。
+5. **应用黑名单（M2）**：按应用标识（Bundle ID）匹配，在读取选区前拦截黑名单内的应用。
 
 ---
 
@@ -214,19 +208,18 @@ pluck/
 ### M1：快捷键划词翻译
 
 - 采用第 1 节列出的前端依赖与三个核心插件。两个窗口 `settings` 和 `popup` 启动时隐藏。插件由 Rust 调用，两个窗口均可订阅和取消订阅事件。仅 `popup` 额外获准发起系统拖动和设置窗口位置。标题栏主键按下时由系统接管拖动。对于没有报告按键按住状态的输入，按帧合并位移，只保留最新目标。按钮和正文不参与拖动。
-- **`Option+D` → 读取选区 → 在鼠标附近弹出结果卡片 → 流式翻译为简体中文**。首次保存模型服务之前，快捷键只打开设置。操作浮条和鼠标自动监听留到 M2。
+- **`Option+D` → 读取选区 → 在鼠标附近弹出结果卡片 → 流式翻译为简体中文**。首次保存模型服务之前，快捷键只打开设置。划词浮条留到 M2。
 - 按能力读取选区，不依赖应用标识。优先读取 `AXSelectedText`，空值或不支持时使用同一焦点元素的 `AXSelectedTextRange` 和 `AXStringForRange`。权限不足、安全输入、受保护控件或焦点切换时停止。
 - 仍无文本时，检测前台应用是否提供 [Electron 辅助功能开关](https://www.electronjs.org/docs/latest/tutorial/accessibility)。仅在 `AXManualAccessibility` 明确关闭且可写时请求启用。每个运行中的应用实例成功请求一次，等待 50 毫秒后重新检查焦点并重试读取。
-- 普通控件明确报告零长度选区时停止。虚拟编辑器和嵌入式终端可能使用隐藏输入框，此时允许走第 6 节的剪贴板兜底。仅接受本次复制的新内容，依据非空选区的 UTF-16 长度、终端特征或编辑器的 `vscode-editor-data` 判断。明确为空选区时拒绝，缺少依据、数据冲突、多项或可能自动复制整行时仅在本地预览。确认后才能请求模型。
+- 普通控件明确报告零长度选区时停止。虚拟编辑器和嵌入式终端可能使用隐藏输入框，此时允许走第 6 节的剪贴板兜底。仅接受本次复制的新内容，依据非空选区的 UTF-16 长度、终端特征或编辑器的 `vscode-editor-data` 判断。明确为空选区时拒绝。M1 对无法核实的文字先显示本地预览，M2 已改为第 3 节的统一动作浮条。
 - `commands/ai.rs` 提供命令入口，`streams.rs` 管理请求及取消，`ai/` 实现 Claude CLI 与 OpenAI 兼容接口。密钥与服务地址[一起保存在钥匙串中](adr/0001-bind-key-to-service.md)。选区和译文不写入 Pluck 的配置或历史。
-- 卡片订阅完成后调用 `popup_ready`，Rust 才向 `popup` 定向发送第 3、4 节的事件。读取失败使用 `pluck:selection-error` 携带 `{ message }`，隐藏后发送 `pluck:popup-hidden` 清理界面。新选区与重试会替换前一次请求。停止保留已有译文，关闭或未钉住时失焦会取消请求并清空卡片。
+- 卡片订阅完成后调用 `popup_ready`，Rust 才向 `popup` 定向发送选区和流式事件。读取失败使用 `pluck:selection-error` 携带 `{ message }`，隐藏后发送 `pluck:popup-hidden` 清理界面。新选区与重试会替换前一次请求。停止保留已有译文，关闭或未钉住时失焦会取消请求并清空卡片。
 
-### M2：完整划词体验
+### M2：快捷键浮条与可配置动作
 
-- 引入 `tauri-nspanel`，完善不抢焦点与全屏应用上方悬浮体验
-- 实现全局鼠标划词监听（拖拽/双击触发 + 防误触 + 应用黑名单）
-- 拆出 `toolbar` 迷你浮条，支持多个自定义 Prompt 动作（翻译 / 解释 / 润色 / 总结）并可分别绑定不同 Provider
-- 完善辅助功能权限检测与引导页面
+1. **动作配置与执行**。实现第 3 节的动作管理、系统提示词和 JavaScript 脚本编辑、模型服务选择与手动试运行。
+2. **划词浮条与结果卡片**。按 `Option+D` 调出 `toolbar`，选择一个动作，在 `popup` 中查看结果。
+3. **系统交互**。完善浮条不抢焦点、全屏应用上方悬浮、应用黑名单和辅助功能权限引导。
 
 ### M3：个人知识沉淀与扩展
 
