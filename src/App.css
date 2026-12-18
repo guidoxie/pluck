@@ -74,6 +74,11 @@ button {
   box-shadow: 0 2px 2px rgba(0, 0, 0, 0.2);
 }
 
+input,
+button {
+  outline: none;
+}
+
 button {
   cursor: pointer;
 }
@@ -84,11 +89,6 @@ button:hover {
 button:active {
   border-color: #396cd8;
   background-color: #e8e8e8;
-}
-
-input,
-button {
-  outline: none;
 }
 
 #greet-input {
