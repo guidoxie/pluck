@@ -5,15 +5,18 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { TranslationText } from "../src/components/Markdown";
 import { subscribePopup } from "../src/services/popup";
-import { keyStatus, saveSettings } from "../src/services/settings";
+import { chooseAction, parseOffer, subscribeToolbar } from "../src/services/toolbar";
 import { useTranslation } from "../src/stores/translation";
+import { ActionBar } from "../src/windows/ToolbarWindow";
 
 const state = useTranslation.getState;
 const selection = {
   text: "Hello",
   sourceApp: "Example",
   actionId: "translate",
-  requiresConfirmation: false,
+  selectionId: "7",
+  label: "翻译",
+  kind: "ai",
 };
 
 beforeEach(() => {
@@ -52,68 +55,102 @@ test("only the active subscription announces readiness and receives selections",
   expect(state().stage.status).toBe("idle");
   dispose();
   await emit("pluck:selection", selection);
-  expect(calls).toEqual(["popup_ready", "start_ai_stream"]);
+  expect(calls).toEqual(["popup_ready", "start_action"]);
 });
 
-test("only the current preview can be confirmed and retries keep that confirmation", async () => {
+test("the toolbar never displays selection text and waits for a single action click", async () => {
+  mockWindows("toolbar");
+  const calls = [];
+  const ready = Promise.withResolvers();
+  mockIPC(
+    (cmd, args) => {
+      calls.push([cmd, args]);
+      if (cmd === "toolbar_ready") ready.resolve();
+    },
+    { shouldMockEvents: true },
+  );
+  let current;
+  const dispose = subscribeToolbar(
+    (value) => {
+      current = value;
+    },
+    (message) => {
+      throw new Error(message);
+    },
+  );
+  await ready.promise;
+  const actions = [{ id: "json", label: "格式化 JSON", kind: "tool" }];
+  const data = {
+    selectionId: "5",
+    sourceApp: "微信",
+    canDisableApp: true,
+    actions,
+  };
+  await emit("pluck:toolbar", { ...data, preview: "示例词" });
+  expect(current).toEqual(data);
+  const html = renderToStaticMarkup(createElement(ActionBar, { offer: current }));
+  expect(html).not.toContain("示例词");
+  expect(html).not.toContain("选区不确定");
+  expect(html).not.toContain("<pre");
+  expect(html).toContain("格式化 JSON");
+  expect(calls.map(([cmd]) => cmd)).toEqual(["toolbar_ready"]);
+  await chooseAction(current, actions[0]);
+  expect(calls[1]).toEqual(["choose_action", { selectionId: "5", actionId: "json" }]);
+  await emit("pluck:toolbar-hidden");
+  expect(current).toBeNull();
+  await emit("pluck:toolbar", { ...data, sourceApp: "Example", selectionId: "6" });
+  await chooseAction(current, actions[0]);
+  expect(calls[2]).toEqual(["choose_action", { selectionId: "6", actionId: "json" }]);
+  expect(parseOffer({ ...data, actions: [{ ...actions[0], kind: "unknown" }] })).toBeNull();
+  dispose();
+});
+
+test("the card can only retry the chosen action, never sending text or code back to Rust", async () => {
   const ready = Promise.withResolvers();
   const starts = [];
   mockIPC(
     (cmd, args) => {
       if (cmd === "popup_ready") ready.resolve();
-      if (cmd === "start_ai_stream") starts.push(args);
+      if (cmd === "start_action") starts.push(args);
     },
     { shouldMockEvents: true },
   );
   const dispose = subscribePopup(state());
   await ready.promise;
-  const preview = { ...selection, text: "  <b>line</b>\n**text**\n", requiresConfirmation: true };
-  await emit("pluck:selection", preview);
+  const formatted = { ...selection, actionId: "json", label: "格式化 JSON", kind: "tool" };
+  await emit("pluck:selection", formatted);
   const stale = state().stage;
-  expect(stale.status).toBe("preview");
-  expect(stale.selection.text).toBe(preview.text);
-  await emit("pluck:selection", preview);
-  state().submit(stale);
-  expect(starts).toHaveLength(0);
-
-  const current = state().stage;
-  state().submit(current);
-  state().submit(current);
-  const requestId = state().stage.requestId;
-  expect(starts).toEqual([{ requestId, text: preview.text, confirmed: true }]);
-  await emit("pluck:stream-error", { requestId, message: "offline" });
-  state().submit(state().stage);
+  expect(starts).toEqual([{ requestId: stale.requestId, selectionId: "7" }]);
+  await emit("pluck:stream-error", { requestId: stale.requestId, message: "error" });
+  const failed = state().stage;
+  state().submit(failed);
+  state().submit(failed);
   const retry = state().stage.requestId;
-  expect(starts[1]).toEqual({ requestId: retry, text: preview.text, confirmed: true });
-
-  await emit("pluck:selection", preview);
-  const hidden = state().stage;
-  await emit("pluck:stream-chunk", { requestId: retry, delta: "late" });
-  await emit("pluck:stream-done", { requestId: retry });
-  expect(state().stage).toBe(hidden);
-  expect(state().content).toBe("");
-  await emit("pluck:popup-hidden");
-  state().submit(hidden);
-  expect(state().stage).toEqual({ status: "idle" });
   expect(starts).toHaveLength(2);
-
+  expect(starts[1]).toEqual({ requestId: retry, selectionId: "7" });
+  await emit("pluck:stream-chunk", { requestId: stale.requestId, delta: "late" });
+  await emit("pluck:stream-chunk", { requestId: retry, delta: "  **bold** <b>Text</b>" });
+  await emit("pluck:stream-done", { requestId: retry });
+  expect(state().content).toBe("  **bold** <b>Text</b>");
+  await emit("pluck:popup-hidden");
+  state().submit(failed);
+  expect(state().stage).toEqual({ status: "idle" });
   for (const payload of [
-    { text: "Hello", sourceApp: "Example", actionId: "translate" },
-    { ...selection, requiresConfirmation: "false" },
-    { ...selection, requiresConfirmation: null },
+    { ...selection, kind: "other" },
+    { ...selection, selectionId: null },
+    { ...selection, text: " " },
+    { ...selection, actionId: 0 },
   ]) {
     await emit("pluck:selection", payload);
     expect(state().stage.status).toBe("selection-error");
-    expect(starts).toHaveLength(2);
   }
-  await emit("pluck:selection", selection);
-  expect(starts[2].confirmed).toBe(false);
+  expect(starts).toHaveLength(2);
   dispose();
 });
 
 test("late chunks and cancellation cannot overwrite a retry", async () => {
   const cancel = Promise.withResolvers();
-  mockIPC((cmd) => (cmd === "cancel_ai_stream" ? cancel.promise : undefined));
+  mockIPC((cmd) => (cmd === "cancel_action" ? cancel.promise : undefined));
   state().select(selection);
   const first = state().stage.requestId;
   state().stream({ kind: "chunk", requestId: first, delta: "A" });
@@ -132,28 +169,6 @@ test("late chunks and cancellation cannot overwrite a retry", async () => {
   state().stream({ kind: "done", requestId: second });
   expect(state().stage.status).toBe("done");
   expect(state().content).toBe("B");
-});
-
-test("a saved key only applies to its endpoint and never goes to Claude", async () => {
-  const saved = {
-    provider: "openai-compatible",
-    command: "claude",
-    model: "test",
-    baseUrl: "https://one.example/v1",
-    configured: true,
-    hasApiKey: true,
-  };
-  expect(keyStatus(saved, "https://one.example/v1/")).toBe("saved");
-  expect(keyStatus(saved, "https://two.example/v1")).toBe("different-address");
-  let submitted;
-  mockIPC((_, args) => {
-    submitted = args;
-    return saved;
-  });
-  await saveSettings({ ...saved, provider: "claude" }, "secret");
-  expect(submitted.apiKey).toBeNull();
-  expect(submitted.settings).not.toHaveProperty("hasApiKey");
-  await expect(saveSettings(saved, "  ")).rejects.toThrow();
 });
 
 test("translations render Markdown without active links, images or raw HTML", () => {

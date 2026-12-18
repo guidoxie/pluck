@@ -1,22 +1,28 @@
 import { type PointerEvent as ReactPointerEvent, useEffect, useRef } from "react";
-import { movePopup, popupPosition, startPopupDrag } from "../services/popup";
+import {
+  movePopup,
+  popupPosition,
+  type ResizeEdge,
+  resizePopup,
+  startPopupDrag,
+} from "../services/popup";
 
 type Grab = Pick<PointerEvent, "pointerId" | "pointerType" | "buttons" | "screenX" | "screenY">;
 type Failure = (error: unknown) => void;
 
-export function trackPopupDrag(target: Window, start: Grab, onError: Failure) {
+export function trackPopupDrag(target: Window, start: Grab, onError: Failure, edge?: ResizeEdge) {
   // Hand off immediately, before any asynchronous reads or pointer capture.
   // A native window drag need not send a pointerup back to the webview.
-  if (start.pointerType === "mouse" && (start.buttons & 1) !== 0) {
+  if (!edge && start.pointerType === "mouse" && (start.buttons & 1) !== 0) {
     void startPopupDrag().catch(onError);
     return;
   }
-  return trackPointer(target, start, onError);
+  return trackPointer(target, start, onError, edge);
 }
 
-// A synthesized pointerdown can arrive without a held mouse button.
-// Keep only the latest target while a frame or a native write is pending.
-function trackPointer(target: Window, start: Grab, onError: Failure) {
+// Resizing and the fallback for synthesized title-bar drags share one queue.
+// Keep only the latest target while a frame or native write is pending.
+function trackPointer(target: Window, start: Grab, onError: Failure, edge?: ResizeEdge) {
   const controller = new AbortController();
   const options = { signal: controller.signal };
   const { pointerId, screenX, screenY } = start;
@@ -26,7 +32,7 @@ function trackPointer(target: Window, start: Grab, onError: Failure) {
   let writing = false;
   let cancelled = false;
   let frame: number | undefined;
-  let origin: { x: number; y: number } | undefined;
+  let apply: ((dx: number, dy: number) => Promise<void>) | undefined;
 
   function detach() {
     controller.abort();
@@ -47,7 +53,7 @@ function trackPointer(target: Window, start: Grab, onError: Failure) {
   }
 
   function schedule() {
-    if (!dirty || !origin || writing || frame !== undefined) return;
+    if (!dirty || !apply || writing || frame !== undefined) return;
     // On release, commit the last point even if there is no next frame.
     if (controller.signal.aborted) flush();
     else frame = target.requestAnimationFrame(flush);
@@ -55,11 +61,11 @@ function trackPointer(target: Window, start: Grab, onError: Failure) {
 
   function flush() {
     frame = undefined;
-    if (!dirty || !origin) return;
+    if (!dirty || !apply) return;
     dirty = false;
     writing = true;
     // Use screen deltas because WebKit and AppKit can disagree on the origin.
-    movePopup(origin.x + x - screenX, origin.y + y - screenY).then(() => {
+    apply(x - screenX, y - screenY).then(() => {
       writing = false;
       schedule();
     }, fail);
@@ -86,10 +92,15 @@ function trackPointer(target: Window, start: Grab, onError: Failure) {
     options,
   );
   target.addEventListener("blur", cancel, options);
-  popupPosition().then((position) => {
-    origin = position;
-    schedule();
-  }, fail);
+  if (edge) {
+    const { innerWidth, innerHeight } = target;
+    apply = (dx, dy) => resizePopup(edge, innerWidth, innerHeight, dx, dy);
+  } else {
+    popupPosition().then((position) => {
+      apply = (dx, dy) => movePopup(position.x + dx, position.y + dy);
+      schedule();
+    }, fail);
+  }
   return cancel;
 }
 
@@ -97,12 +108,13 @@ export function usePopupDrag(onError: Failure) {
   const stop = useRef<() => void>(undefined);
   useEffect(() => () => stop.current?.(), []);
 
-  return (event: ReactPointerEvent<HTMLElement>) => {
+  return (event: ReactPointerEvent<HTMLElement>, edge?: ResizeEdge) => {
     if (!event.isPrimary || event.button !== 0) return;
     if (event.target instanceof Element && event.target.closest("button")) return;
     event.preventDefault();
     stop.current?.();
-    stop.current = trackPopupDrag(window, event, onError);
-    if (stop.current) event.currentTarget.setPointerCapture(event.pointerId);
+    stop.current = trackPopupDrag(window, event, onError, edge);
+    // Script-dispatched events have no active system pointer to capture.
+    if (stop.current && event.isTrusted) event.currentTarget.setPointerCapture(event.pointerId);
   };
 }

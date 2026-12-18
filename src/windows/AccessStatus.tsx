@@ -31,44 +31,46 @@ export function AccessStatus() {
   }, [refresh]);
 
   async function authorize() {
+    const id = ++revision.current;
     setStatus({ state: "opening" });
     try {
       await openAccessibility();
-      await refresh();
+      if (id === revision.current) await refresh();
     } catch (error) {
-      setStatus({ state: "error", message: errorMessage(error) });
+      if (id === revision.current) setStatus({ state: "error", message: errorMessage(error) });
     }
   }
 
   return (
-    <div className="grid gap-2">
-      <div className="sheet flex items-center gap-3 px-4 py-3.5">
-        <CirclePersonArmsSpread size={24} className="text-accent" />
-        <div className="flex-1">
-          <h2 className="font-semibold">辅助功能权限</h2>
-          <p className="hint mt-0.5">允许 Pluck 读取其他应用中选中的文本。</p>
-        </div>
-        {status.state === "ready" ? (
-          status.trusted ? (
-            <span className="flex items-center gap-1.5 text-accent">
-              <CircleCheck size={16} /> 已授权
-            </span>
-          ) : (
-            <button className="button outline-button" type="button" onClick={authorize}>
-              前往授权 <ArrowUpRight size={14} />
-            </button>
-          )
-        ) : status.state === "error" ? (
-          <button className="button outline-button" type="button" onClick={refresh}>
-            重新检查
-          </button>
+    <div className="max-w-40 text-xs">
+      {status.state === "ready" ? (
+        status.trusted ? (
+          <span className="flex items-center gap-1.5 text-accent">
+            <CircleCheck size={15} /> 辅助功能已授权
+          </span>
         ) : (
-          <span className="hint">{status.state === "opening" ? "打开中…" : "检查中…"}</span>
-        )}
-      </div>
+          <button
+            className="button outline-button text-accent"
+            type="button"
+            title="打开“系统设置 → 隐私与安全性 → 辅助功能”，允许 Pluck 读取选区。"
+            onClick={authorize}
+          >
+            <CirclePersonArmsSpread size={15} /> 授权辅助功能 <ArrowUpRight size={13} />
+          </button>
+        )
+      ) : status.state === "error" ? (
+        <button className="button outline-button" type="button" onClick={refresh}>
+          重新检查权限
+        </button>
+      ) : (
+        <span className="hint">{status.state === "opening" ? "打开中…" : "检查权限中…"}</span>
+      )}
       {((status.state === "ready" && status.shortcutError) || status.state === "error") && (
-        <p role="alert" className="flex items-center gap-1.5 text-warning">
-          <CircleAlert size={15} />{" "}
+        <p
+          role="alert"
+          className="mt-1 flex max-h-16 items-start gap-1.5 overflow-auto text-warning"
+        >
+          <CircleAlert size={15} className="shrink-0" />
           {status.state === "error" ? status.message : status.shortcutError}
         </p>
       )}

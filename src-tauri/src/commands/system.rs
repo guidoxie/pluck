@@ -1,6 +1,6 @@
 use crate::{
     config::{self, SavedSettings, Settings},
-    macos::accessibility,
+    macos::{accessibility, resize},
     shortcut::ShortcutStateInfo,
     windows::{self, Popup},
 };
@@ -21,12 +21,26 @@ pub async fn get_settings(window: WebviewWindow) -> Result<SavedSettings, String
 pub async fn save_settings(
     window: WebviewWindow,
     settings: Settings,
-    api_key: Option<String>,
+    api_keys: config::ApiKeys,
+    known_blacklist: Vec<String>,
 ) -> Result<SavedSettings, String> {
     super::require_window(&window, "settings")?;
-    config::save(window.app_handle().clone(), settings, api_key)
-        .await
-        .map_err(|e| e.to_string())
+    let app = window.app_handle().clone();
+    let saved = config::save(
+        app.clone(),
+        settings,
+        api_keys,
+        known_blacklist,
+        move || {
+            let streams = app.state::<crate::streams::Streams>();
+            streams.reset();
+            streams.cancel_trial(None);
+        },
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    windows::invalidate(window.app_handle());
+    Ok(saved)
 }
 
 #[derive(Serialize)]
@@ -62,8 +76,14 @@ pub async fn open_accessibility(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn popup_ready(window: WebviewWindow, popup: State<'_, Popup>) -> Result<(), String> {
     super::require_window(&window, "popup")?;
-    popup.ready.send_replace(true);
+    popup.ready.report(true);
     Ok(())
+}
+
+#[tauri::command]
+pub fn resize_popup(window: WebviewWindow, request: resize::Resize) -> Result<(), String> {
+    super::require_window(&window, "popup")?;
+    resize::apply(&window, request).map_err(|_| "无法调整结果卡片大小。".to_owned())
 }
 
 #[tauri::command]

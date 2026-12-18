@@ -1,4 +1,4 @@
-use super::{AiError, MAX_FRAME_BYTES, PROMPT, TIMEOUT, claude_stream::Decoder};
+use super::{AiError, MAX_FRAME_BYTES, TIMEOUT, claude_stream::Decoder};
 use std::{env, ffi::OsString, path::PathBuf, process::Stdio, time::Duration};
 use tokio::{
     io::{self, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -22,7 +22,7 @@ fn command_path() -> OsString {
         .unwrap_or_else(|_| OsString::from("/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"))
 }
 
-fn command(bin: &str) -> Command {
+fn command(bin: &str, model: &str, system_prompt: &str) -> Command {
     let mut cmd = Command::new(bin);
     cmd.args([
         "--print",
@@ -35,7 +35,7 @@ fn command(bin: &str) -> Command {
         "stream-json",
         "--include-partial-messages",
         "--system-prompt",
-        PROMPT,
+        system_prompt,
     ])
     .env("PATH", command_path())
     .env("NO_COLOR", "1")
@@ -44,18 +44,24 @@ fn command(bin: &str) -> Command {
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
     .kill_on_drop(true);
+    if !model.is_empty() {
+        cmd.args(["--model", model]);
+    }
     cmd
 }
 
 pub(super) async fn stream(
     bin: &str,
+    model: &str,
+    system_prompt: &str,
     text: &str,
     cancel: &CancellationToken,
     emit: &mut impl FnMut(&str),
 ) -> Result<(), AiError> {
-    let mut child = command(bin).spawn().map_err(AiError::Start)?;
-    let input = format!("请翻译以下原文：\n\n{text}");
-    run(&mut child, &input, cancel, TIMEOUT, emit).await
+    let mut child = command(bin, model, system_prompt)
+        .spawn()
+        .map_err(AiError::Start)?;
+    run(&mut child, text, cancel, TIMEOUT, emit).await
 }
 
 async fn run(
@@ -155,8 +161,13 @@ mod tests {
 
     #[test]
     fn disables_tools_and_session_persistence() {
-        let cmd = command("claude");
+        let prompt = "Explain {{text}}\n$(echo test)";
+        let cmd = command("claude", "haiku", prompt);
         let args: Vec<_> = cmd.as_std().get_args().filter_map(|s| s.to_str()).collect();
+        assert!(args.windows(2).any(|a| a == ["--system-prompt", prompt]));
+        assert!(args.windows(2).any(|a| a == ["--model", "haiku"]));
+        let default = command("claude", "", prompt);
+        assert!(!default.as_std().get_args().any(|s| s == "--model"));
         assert!(args.windows(2).any(|a| a == ["--tools", ""]));
         for flag in [
             "--safe-mode",

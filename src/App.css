@@ -199,11 +199,42 @@ kbd {
   @apply overflow-auto rounded-lg bg-track p-2;
 }
 
+.translation :is(th, td) {
+  @apply min-w-[5em] border-line px-2.5 py-1.5 text-start align-top;
+  max-width: min(20rem, 55vw);
+}
+
+.translation :is(th, td):not(:first-child) {
+  @apply border-l;
+}
+
+.translation th {
+  @apply bg-accent/5 font-semibold;
+}
+
+.translation td {
+  @apply border-t;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation: none;
     transition: none;
+  }
+}
+
+.toolbar-surface {
+  @apply rounded-[11px] border border-ink/6 bg-paper text-ink;
+  box-shadow:
+    0 4px 12px rgb(0 0 0 / 9%),
+    0 1px 3px rgb(0 0 0 / 5%);
+}
+
+@media (prefers-color-scheme: dark) {
+  .toolbar-surface {
+    @apply border-ink/15;
+    box-shadow: 0 3px 12px rgb(0 0 0 / 32%);
   }
 }

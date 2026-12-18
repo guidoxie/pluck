@@ -1,21 +1,26 @@
+mod blacklist;
+mod keys;
+mod presets;
+mod storage;
+mod validation;
+
+pub use blacklist::{disable_source_app, matches_bundle_id};
+pub use validation::valid_bundle_id;
+
 use crate::{ai, macos::credentials};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::collections::HashMap;
+use storage::SettingsFile;
 use tauri::{AppHandle, Manager};
-use tauri_plugin_store::{Store, StoreExt};
-
-const KEY: &str = "translation";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    #[error("请先在设置中选择翻译服务并保存。")]
+    #[error("请先在设置中选择默认模型服务并保存。")]
     Unconfigured,
-    #[error("请填写 claude 或 Claude 的绝对路径。")]
-    Command,
-    #[error("请填写模型名称。")]
-    Model,
-    #[error("密钥不能包含空格或控制字符。")]
-    Key,
+    #[error("指定的模型服务已失效，请在设置中重新选择。")]
+    MissingProvider,
+    #[error("{0}")]
+    Invalid(&'static str),
     #[error("无法读写设置文件。")]
     Store,
     #[error("无法完成设置操作。")]
@@ -26,199 +31,186 @@ pub enum ConfigError {
     Keychain(#[from] credentials::KeychainError),
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
-enum Service {
+pub enum ProviderKind {
     Claude,
     #[serde(rename = "openai-compatible")]
     OpenAi,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Settings {
-    provider: Service,
-    command: String,
-    base_url: String,
-    model: String,
+pub struct ProviderConfig {
+    pub id: String,
+    pub name: String,
+    pub kind: ProviderKind,
+    pub command: String,
+    pub base_url: String,
+    pub model: String,
+    pub has_api_key: bool,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ActionKind {
+    Ai,
+    Tool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Action {
+    pub id: String,
+    pub label: String,
+    pub kind: ActionKind,
+    pub enabled: bool,
+    pub system_prompt: String,
+    pub provider_id: Option<String>,
+    pub script: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub providers: Vec<ProviderConfig>,
+    pub default_provider_id: Option<String>,
+    pub actions: Vec<Action>,
+    pub blacklist: Vec<String>,
+}
+
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedSettings {
     #[serde(flatten)]
-    settings: Settings,
-    pub configured: bool,
-    has_api_key: bool,
+    pub settings: Settings,
+    pub presets: Vec<Action>,
 }
 
-impl Default for SavedSettings {
-    fn default() -> Self {
+impl From<Settings> for SavedSettings {
+    fn from(settings: Settings) -> Self {
         Self {
-            settings: Settings {
-                provider: Service::Claude,
-                command: "claude".into(),
-                base_url: "https://api.openai.com/v1".into(),
-                model: "gpt-4o-mini".into(),
+            settings,
+            presets: presets::actions(),
+        }
+    }
+}
+
+impl Settings {
+    fn resolve(&self, provider_id: Option<&str>) -> Result<&ProviderConfig, ConfigError> {
+        let id = provider_id
+            .or(self.default_provider_id.as_deref())
+            .ok_or(ConfigError::Unconfigured)?;
+        self.providers
+            .iter()
+            .find(|provider| provider.id == id)
+            .ok_or(ConfigError::MissingProvider)
+    }
+
+    pub fn has_provider(&self, provider_id: Option<&str>) -> bool {
+        self.resolve(provider_id).is_ok()
+    }
+
+    fn provider(&self, provider_id: Option<&str>) -> Result<ai::Provider, ConfigError> {
+        let provider = self.resolve(provider_id)?;
+        provider.validate()?;
+        let model = provider.model.clone();
+        Ok(match provider.kind {
+            ProviderKind::Claude => ai::Provider::Claude {
+                command: provider.command.clone(),
+                model,
             },
-            configured: false,
-            has_api_key: false,
-        }
-    }
-}
-
-#[derive(PartialEq, Debug)]
-enum KeyChange {
-    Keep,
-    Remove,
-    Set(String),
-}
-
-fn check_command(command: &str) -> Result<(), ConfigError> {
-    if command == "claude" || (Path::new(command).is_absolute() && !command.contains('\0')) {
-        Ok(())
-    } else {
-        Err(ConfigError::Command)
-    }
-}
-
-impl SavedSettings {
-    fn update(
-        &mut self,
-        input: Settings,
-        api_key: Option<String>,
-    ) -> Result<KeyChange, ConfigError> {
-        let mut change = KeyChange::Keep;
-        match input.provider {
-            Service::Claude => {
-                let command = input.command.trim();
-                check_command(command)?;
-                self.settings.command = command.into();
-            }
-            Service::OpenAi => {
-                let base = input.base_url.trim().trim_end_matches('/');
-                ai::chat_url(base)?;
-                let model = input.model.trim();
-                if model.is_empty() {
-                    return Err(ConfigError::Model);
-                }
-                let key = api_key.as_deref().map(str::trim);
-                if let Some(secret) = key.filter(|s| !s.is_empty()) {
-                    if !secret.bytes().all(|c| c.is_ascii_graphic()) {
-                        return Err(ConfigError::Key);
-                    }
-                    change = KeyChange::Set(secret.to_owned());
-                    self.has_api_key = true;
-                } else if self.has_api_key && (key.is_some() || base != self.settings.base_url) {
-                    change = KeyChange::Remove;
-                    self.has_api_key = false;
-                }
-                self.settings.base_url = base.into();
-                self.settings.model = model.into();
-            }
-        }
-        self.settings.provider = input.provider;
-        self.configured = true;
-        Ok(change)
-    }
-
-    fn into_provider(self) -> Result<ai::Provider, ConfigError> {
-        if !self.configured {
-            return Err(ConfigError::Unconfigured);
-        }
-        let Settings {
-            provider,
-            command,
-            base_url,
-            model,
-        } = self.settings;
-        Ok(match provider {
-            Service::Claude => {
-                check_command(&command)?;
-                ai::Provider::Claude { command }
-            }
-            Service::OpenAi => {
-                ai::chat_url(&base_url)?;
-                let api_key = self
+            ProviderKind::OpenAi => ai::Provider::OpenAi {
+                base_url: provider.base_url.clone(),
+                model,
+                api_key: provider
                     .has_api_key
-                    .then(|| credentials::read(&base_url))
-                    .transpose()?;
-                ai::Provider::OpenAi {
-                    base_url,
-                    model,
-                    api_key,
-                }
-            }
+                    .then(|| credentials::read(&provider.id, &provider.base_url))
+                    .transpose()?,
+            },
         })
     }
 }
 
 // Serialize transactions spanning the store and Keychain off the UI thread.
 #[derive(Default)]
-pub struct ConfigLock(std::sync::Mutex<()>);
+pub struct ConfigLock(std::sync::Mutex<Option<SettingsFile>>);
 
 async fn access<T: Send + 'static>(
     app: AppHandle,
-    f: impl FnOnce(&Store<tauri::Wry>, SavedSettings) -> Result<T, ConfigError> + Send + 'static,
+    f: impl FnOnce(&mut SettingsFile, Settings) -> Result<T, ConfigError> + Send + 'static,
 ) -> Result<T, ConfigError> {
     tokio::task::spawn_blocking(move || {
         let lock = app.state::<ConfigLock>();
-        let _guard = lock.0.lock().map_err(|_| ConfigError::Store)?;
-        let store = app
-            .store_builder("settings.json")
-            .disable_auto_save()
-            .build()
-            .map_err(|_| ConfigError::Store)?;
-        let saved = store
-            .get(KEY)
-            .map(serde_json::from_value)
-            .transpose()
-            .map_err(|_| ConfigError::Store)?
-            .unwrap_or_default();
-        f(&store, saved)
+        let mut cache = lock.0.lock().map_err(|_| ConfigError::Store)?;
+        let store = match cache.as_mut() {
+            Some(store) => store,
+            None => {
+                let dir = app.path().app_data_dir().map_err(|_| ConfigError::Store)?;
+                cache.insert(SettingsFile::open(dir)?)
+            }
+        };
+        let saved = match store.settings() {
+            Ok(settings) => settings,
+            Err(error) => {
+                // Let a later retry reopen a repaired file instead of caching bad data.
+                cache.take();
+                return Err(error);
+            }
+        };
+        f(store, saved)
     })
     .await
     .map_err(|_| ConfigError::Task)?
 }
 
 pub async fn load(app: AppHandle) -> Result<SavedSettings, ConfigError> {
-    access(app, |_, settings| Ok(settings)).await
+    access(app, |_, settings| Ok(settings.into())).await
 }
 
-pub async fn provider(app: AppHandle) -> Result<ai::Provider, ConfigError> {
-    access(app, |_, settings| settings.into_provider()).await
+pub async fn provider(
+    app: AppHandle,
+    provider_id: Option<String>,
+) -> Result<ai::Provider, ConfigError> {
+    access(app, move |_, settings| {
+        settings.provider(provider_id.as_deref())
+    })
+    .await
 }
+
+pub type ApiKeys = HashMap<String, Option<String>>;
 
 pub async fn save(
     app: AppHandle,
-    input: Settings,
-    api_key: Option<String>,
+    mut input: Settings,
+    api_keys: ApiKeys,
+    known_blacklist: Vec<String>,
+    on_saved: impl FnOnce() + Send + 'static,
 ) -> Result<SavedSettings, ConfigError> {
     access(app, move |store, previous| {
-        let mut next = previous.clone();
-        let change = next.update(input, api_key)?;
-        let old = serde_json::to_value(previous).map_err(|_| ConfigError::Store)?;
-        store.set(
-            KEY,
-            serde_json::to_value(&next).map_err(|_| ConfigError::Store)?,
-        );
-        if store.save().is_err() {
-            store.set(KEY, old);
-            return Err(ConfigError::Store);
-        }
-        let result = match change {
-            KeyChange::Keep => Ok(()),
-            KeyChange::Remove => credentials::replace(&next.settings.base_url, None),
-            KeyChange::Set(key) => credentials::replace(&next.settings.base_url, Some(key)),
-        };
-        if let Err(error) = result {
-            store.set(KEY, old);
-            store.save().map_err(|_| ConfigError::Store)?;
-            return Err(error.into());
-        }
-        Ok(next)
+        blacklist::retain_additions(&mut input.blacklist, &known_blacklist, &previous.blacklist);
+        input.normalize()?;
+        let changes = keys::prepare(&previous, &mut input, api_keys)?;
+        let next = serde_json::to_value(&input).map_err(|_| ConfigError::Store)?;
+        credentials::apply(changes, || store.replace(next))?;
+        // Cancel old selections before a waiting request can read the new recipient.
+        on_saved();
+        Ok(input.into())
     })
     .await
+}
+
+#[cfg(test)]
+fn test_provider(id: &str) -> ProviderConfig {
+    ProviderConfig {
+        id: id.into(),
+        name: format!("Service {id}"),
+        kind: ProviderKind::OpenAi,
+        command: String::new(),
+        base_url: "https://example.org/v1".into(),
+        model: format!("model-{id}"),
+        has_api_key: false,
+    }
 }
 
 #[cfg(test)]
@@ -226,40 +218,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_cannot_send_a_selection() {
+    fn defaults_and_explicit_bindings_are_resolved_independently() {
+        let mut settings = Settings::default();
         assert!(matches!(
-            SavedSettings::default().into_provider(),
+            settings.provider(None),
             Err(ConfigError::Unconfigured)
+        ));
+        settings.providers = vec![test_provider("one"), test_provider("two")];
+        settings.default_provider_id = Some("one".into());
+        assert!(
+            matches!(settings.provider(None), Ok(ai::Provider::OpenAi { model, .. }) if model == "model-one")
+        );
+        assert!(
+            matches!(settings.provider(Some("two")), Ok(ai::Provider::OpenAi { model, .. }) if model == "model-two")
+        );
+
+        settings.providers.pop();
+        assert!(settings.has_provider(None));
+        assert!(!settings.has_provider(Some("two")));
+        assert!(matches!(
+            settings.provider(Some("two")),
+            Err(ConfigError::MissingProvider)
         ));
     }
 
     #[test]
-    fn only_the_active_service_changes_and_no_secret_is_serialized() {
-        let mut saved = SavedSettings::default();
-        let mut input = saved.settings.clone();
-        input.provider = Service::OpenAi;
-        input.command = "/ignored".into();
-        let set = saved
-            .update(input.clone(), Some("test-secret".into()))
-            .unwrap();
-        assert!(matches!(set, KeyChange::Set(_)));
-        let public = serde_json::to_value(&saved).unwrap();
-        assert!(!public.to_string().contains("test-secret"));
-        assert_eq!(public["configured"], true);
-        assert_eq!(public["provider"], "openai-compatible");
-        assert_eq!(public["command"], "claude");
-        assert_eq!(public["hasApiKey"], true);
-        assert_eq!(saved.update(input.clone(), None).unwrap(), KeyChange::Keep);
-        input.base_url = "http://localhost:11434/v1".into();
-        assert_eq!(saved.update(input, None).unwrap(), KeyChange::Remove);
-        assert!(!saved.has_api_key);
-    }
-
-    #[test]
-    fn rejects_command_lines_and_relative_paths() {
-        for invalid in ["claude --print", "./claude", ""] {
-            assert!(check_command(invalid).is_err());
-        }
-        assert!(check_command("/path with spaces/claude").is_ok());
+    fn only_the_response_includes_the_original_presets() {
+        let mut settings = Settings::default();
+        settings.providers.push(test_provider("one"));
+        settings.actions[0].label = "自定义".into();
+        settings.actions.swap(0, 1);
+        settings.actions[1].enabled = false;
+        let stored = serde_json::to_value(&settings).unwrap();
+        assert!(stored.get("presets").is_none());
+        let restored: Settings = serde_json::from_value(stored).unwrap();
+        assert_eq!(restored, settings);
+        let response = serde_json::to_value(SavedSettings::from(restored)).unwrap();
+        assert_eq!(response["providers"][0]["kind"], "openai-compatible");
+        assert_eq!(response["providers"][0]["hasApiKey"], false);
+        assert_eq!(response["actions"][1]["label"], "自定义");
+        assert_eq!(response["presets"][0]["label"], "翻译");
+        assert_eq!(response["presets"][0]["kind"], "ai");
+        assert_eq!(response["presets"][4]["kind"], "tool");
     }
 }

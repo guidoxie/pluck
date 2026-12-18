@@ -1,4 +1,4 @@
-use super::{AiError, PROMPT, TIMEOUT, sse::Decoder};
+use super::{AiError, TIMEOUT, sse::Decoder};
 use reqwest::{Client, Url, redirect::Policy};
 use serde_json::json;
 use std::{net::IpAddr, time::Duration};
@@ -41,6 +41,7 @@ pub(super) async fn stream(
     base_url: &str,
     model: &str,
     api_key: Option<&str>,
+    system_prompt: &str,
     text: &str,
     emit: &mut impl FnMut(&str),
 ) -> Result<(), AiError> {
@@ -60,7 +61,7 @@ pub(super) async fn stream(
             "model": model,
             "stream": true,
             "messages": [
-                {"role": "system", "content": PROMPT},
+                {"role": "system", "content": system_prompt},
                 {"role": "user", "content": text}
             ]
         }));
@@ -84,7 +85,7 @@ pub(super) async fn stream(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai::{Provider, translate};
+    use crate::ai::{Provider, run};
     use std::sync::Mutex;
     use tokio::{
         io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -165,7 +166,8 @@ mod tests {
         .await;
         let text = "Hello\n\"{{text}}\"";
         let output = Mutex::new(String::new());
-        translate(provider, text, CancellationToken::new(), |s| {
+        let prompt = "Explain {{text}} literally";
+        run(provider, prompt, text, CancellationToken::new(), |s| {
             output.lock().unwrap().push_str(s)
         })
         .await
@@ -173,8 +175,13 @@ mod tests {
         let (headers, body) = server.await.unwrap();
         assert!(headers.starts_with("post /v1/chat/completions "));
         assert!(headers.contains("authorization: bearer fake-key"));
-        assert_eq!(body["messages"][0]["content"], PROMPT);
-        assert_eq!(body["messages"][1]["content"], text);
+        assert_eq!(
+            body["messages"],
+            json!([
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": text},
+            ])
+        );
         assert_eq!(body["stream"], true);
         assert_eq!(body["model"], "demo");
         assert_eq!(output.into_inner().unwrap(), "你好");
@@ -186,9 +193,15 @@ mod tests {
             "HTTP/1.1 307 Redirect\r\nLocation: /other\r\nConnection: close\r\n\r\nfake-key",
         )
         .await;
-        let error = translate(provider, "test", CancellationToken::new(), |_| panic!())
-            .await
-            .unwrap_err();
+        let error = run(
+            provider,
+            "Explain",
+            "test",
+            CancellationToken::new(),
+            |_| panic!(),
+        )
+        .await
+        .unwrap_err();
         server.await.unwrap();
         assert!(matches!(error, AiError::Http(307)));
         assert!(!error.to_string().contains("fake-key"));
@@ -203,7 +216,13 @@ mod tests {
             model: "demo".into(),
             api_key: None,
         };
-        let task = tokio::spawn(translate(provider, "hello", cancel.clone(), |_| panic!()));
+        let task = tokio::spawn(run(
+            provider,
+            "Explain",
+            "hello",
+            cancel.clone(),
+            |_| panic!(),
+        ));
         let _socket = timeout(Duration::from_secs(5), listener.accept())
             .await
             .unwrap()

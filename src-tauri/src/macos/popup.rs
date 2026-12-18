@@ -15,7 +15,7 @@ pub fn allow_fullscreen(popup: &WebviewWindow) -> tauri::Result<()> {
     })
 }
 
-fn popup_behavior(mut behavior: Behavior, supports_join_all_apps: bool) -> Behavior {
+pub(super) fn popup_behavior(mut behavior: Behavior, supports_join_all_apps: bool) -> Behavior {
     // The window level controls stacking within a Space. Membership in a
     // full-screen Space is separate and AppKit's role flags are exclusive.
     behavior.remove(

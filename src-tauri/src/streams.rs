@@ -1,6 +1,6 @@
-use crate::{ai, config, macos::selection::SelectionText};
+use crate::actions::{self, Choice, Execution, Offer, STALE};
 use serde_json::json;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
@@ -10,15 +10,45 @@ struct Request {
 }
 
 #[derive(Default)]
+struct Slot(Option<Request>);
+
+impl Slot {
+    fn cancel(&mut self, id: Option<&str>) {
+        if let Some(request) = self.0.take_if(|r| id.is_none_or(|id| r.id == id)) {
+            request.cancel.cancel();
+        }
+    }
+
+    fn replace(&mut self, id: &str) -> Result<CancellationToken, &'static str> {
+        if id.is_empty() || id.len() > 128 {
+            return Err("请求标识无效。");
+        }
+        self.cancel(None);
+        let cancel = CancellationToken::new();
+        self.0 = Some(Request {
+            id: id.into(),
+            cancel: cancel.clone(),
+        });
+        Ok(cancel)
+    }
+}
+
+enum Stage {
+    Offering(Box<Offer>),
+    Selected(Arc<Execution>),
+}
+
+#[derive(Default)]
 struct Card {
-    selection: Option<SelectionText>,
-    request: Option<Request>,
+    stage: Option<Stage>,
+    request: Slot,
 }
 
 impl Card {
-    fn cancel(&mut self, id: Option<&str>) {
-        if let Some(request) = self.request.take_if(|r| id.is_none_or(|id| r.id == id)) {
-            request.cancel.cancel();
+    fn offer(&self, id: &str) -> Result<&Offer, &'static str> {
+        match &self.stage {
+            Some(Stage::Offering(offer)) if offer.id == id => Ok(offer),
+            _ => Err(STALE),
         }
     }
 }
@@ -26,6 +56,7 @@ impl Card {
 #[derive(Default)]
 pub struct Streams {
     card: Mutex<Card>,
+    trial: Mutex<Slot>,
     pub tasks: TaskTracker,
 }
 
@@ -34,68 +65,93 @@ impl Streams {
         self.card.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    // An IPC request that arrives after the card closed or changed must not
-    // start sending the previous selection, even when its JS listener raced.
-    pub fn select(&self, selection: Option<SelectionText>) {
+    pub fn reset(&self) {
         let mut card = self.card();
-        card.cancel(None);
-        card.selection = selection;
+        card.request.cancel(None);
+        card.stage = None;
+    }
+
+    pub fn offer(&self, offer: Offer) {
+        let mut card = self.card();
+        card.request.cancel(None);
+        card.stage = Some(Stage::Offering(Box::new(offer)));
+    }
+
+    pub fn clear_offer(&self) -> bool {
+        let mut card = self.card();
+        if matches!(card.stage, Some(Stage::Offering(_))) {
+            card.stage = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn pending(&self, id: &str) -> bool {
+        self.card().offer(id).is_ok()
+    }
+
+    pub fn offered_bundle_id(&self, id: &str) -> Result<String, &'static str> {
+        self.card()
+            .offer(id)?
+            .source_bundle_id()
+            .map(str::to_owned)
+            .ok_or("无法识别来源应用的标识。")
+    }
+
+    pub fn choose(&self, id: &str, action: &str) -> Result<Choice, &'static str> {
+        let mut card = self.card();
+        let selected = card.offer(id)?.choose(action)?;
+        card.stage = match &selected {
+            Choice::Run(execution) => Some(Stage::Selected(execution.clone())),
+            Choice::Configure { .. } => None,
+        };
+        Ok(selected)
     }
 
     pub fn cancel(&self, id: &str) {
-        self.card().cancel(Some(id));
+        self.card().request.cancel(Some(id));
     }
 
     fn begin(
         &self,
         id: &str,
-        text: &str,
-        confirmed: bool,
-    ) -> Result<CancellationToken, &'static str> {
+        selection_id: &str,
+    ) -> Result<(CancellationToken, Arc<Execution>), &'static str> {
         let mut card = self.card();
-        let selection = card
-            .selection
-            .as_ref()
-            .filter(|s| s.text == text)
-            .ok_or("选区已失效，请重新划词。")?;
-        if self.tasks.is_closed() || text.trim().is_empty() {
-            return Err("选区已失效，请重新划词。");
+        let Some(Stage::Selected(selected)) = &card.stage else {
+            return Err(STALE);
+        };
+        if self.tasks.is_closed() || selected.id != selection_id {
+            return Err(STALE);
         }
-        if selection.requires_confirmation && !confirmed {
-            return Err("请先确认要翻译的内容。");
-        }
-        if id.is_empty() || id.len() > 128 {
-            return Err("请求标识无效。");
-        }
-        card.cancel(None);
-        let cancel = CancellationToken::new();
-        card.request = Some(Request {
-            id: id.into(),
-            cancel: cancel.clone(),
-        });
-        Ok(cancel)
+        let selected = selected.clone();
+        Ok((card.request.replace(id)?, selected))
     }
 
     pub fn start(
         &self,
         app: AppHandle,
         id: String,
-        text: String,
-        confirmed: bool,
+        selection_id: String,
     ) -> Result<(), &'static str> {
-        let cancel = self.begin(&id, &text, confirmed)?;
+        let (cancel, selected) = self.begin(&id, &selection_id)?;
         tauri::async_runtime::spawn(self.tasks.track_future(async move {
-            let result = match config::provider(app.clone()).await {
-                Ok(provider) => ai::translate(provider, &text, cancel.clone(), |delta| {
+            let result = actions::run(
+                app.clone(),
+                &selected.action,
+                &selected.text,
+                cancel.clone(),
+                |delta| {
                     let payload = json!({"requestId": id, "delta": delta});
-                    if app.emit_to("popup", "pluck:stream-chunk", payload).is_err() {
+                    if !cancel.is_cancelled()
+                        && app.emit_to("popup", "pluck:stream-chunk", payload).is_err()
+                    {
                         cancel.cancel();
                     }
-                })
-                .await
-                .map_err(|e| e.to_string()),
-                Err(error) => Err(error.to_string()),
-            };
+                },
+            )
+            .await;
             if !cancel.is_cancelled() {
                 let (event, payload) = match result {
                     Ok(()) => ("pluck:stream-done", json!({"requestId": id})),
@@ -112,6 +168,34 @@ impl Streams {
         }));
         Ok(())
     }
+
+    pub fn begin_trial(&self, id: &str) -> Result<CancellationToken, &'static str> {
+        let mut trial = self.trial.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.tasks.is_closed() {
+            return Err("应用正在退出。");
+        }
+        trial.replace(id)
+    }
+
+    // test_action is asynchronous. If Stop, window close, a settings save
+    // or a newer trial won the race, do not start a request with the sample.
+    pub fn trial_token(&self, id: &str) -> Result<CancellationToken, &'static str> {
+        self.trial
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
+            .as_ref()
+            .filter(|r| r.id == id)
+            .map(|r| r.cancel.clone())
+            .ok_or("试运行已停止。")
+    }
+
+    pub fn cancel_trial(&self, id: Option<&str>) {
+        self.trial
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .cancel(id);
+    }
 }
 
 // Keep the event loop alive until clipboard restoration and child reaping finish.
@@ -119,7 +203,8 @@ pub fn on_exit(app: &AppHandle, event: tauri::RunEvent) {
     if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
         let streams = app.state::<Streams>();
         let first = streams.tasks.close();
-        streams.select(None);
+        streams.reset();
+        streams.cancel_trial(None);
         if !streams.tasks.is_empty() {
             api.prevent_exit();
             if first {
@@ -135,47 +220,4 @@ pub fn on_exit(app: &AppHandle, event: tauri::RunEvent) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn uncertain_copies_cannot_start_without_confirmation() {
-        let streams = Streams::default();
-        streams.select(Some(SelectionText {
-            text: "line\n".into(),
-            requires_confirmation: true,
-        }));
-        assert!(streams.begin("a", "line\n", false).is_err());
-        assert!(streams.begin("b", "different", true).is_err());
-        assert!(streams.begin("c", "line\n", true).is_ok());
-        streams.select(None);
-        assert!(streams.begin("d", "line\n", true).is_err());
-    }
-
-    #[test]
-    fn retry_cancels_previous_and_late_stop_ignores_new_request() {
-        let streams = Streams::default();
-        streams.select(Some(SelectionText::selected("one".into())));
-        let first = streams.begin("1", "one", false).unwrap();
-        let next = streams.begin("2", "one", false).unwrap();
-        assert!(first.is_cancelled());
-        streams.cancel("1");
-        assert!(!next.is_cancelled());
-        streams.cancel("2");
-        assert!(next.is_cancelled());
-    }
-
-    #[test]
-    fn hide_and_replacement_reject_late_commands() {
-        let streams = Streams::default();
-        streams.select(Some(SelectionText::selected("old".into())));
-        let first = streams.begin("a", "old", false).unwrap();
-        streams.select(Some(SelectionText::selected("new".into())));
-        assert!(first.is_cancelled());
-        assert!(streams.begin("b", "old", false).is_err());
-        let current = streams.begin("c", "new", false).unwrap();
-        streams.select(None);
-        assert!(current.is_cancelled());
-        assert!(streams.begin("d", "new", false).is_err());
-    }
-}
+mod tests;

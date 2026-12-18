@@ -1,13 +1,15 @@
+mod actions;
 mod ai;
 mod commands;
 mod config;
 mod macos;
 mod shortcut;
 mod streams;
+mod tools;
 mod tray;
 mod windows;
 
-use commands::{ai as translation, system};
+use commands::{ai as execution, system, toolbar};
 use tauri::{Manager, webview::PageLoadEvent};
 
 fn build_runtime() -> std::io::Result<tokio::runtime::Runtime> {
@@ -18,13 +20,17 @@ fn build_runtime() -> std::io::Result<tokio::runtime::Runtime> {
 }
 
 pub fn run() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(tools::WORKER)) {
+        tools::worker();
+        return;
+    }
+
     // Tauri keeps only the handle. Keep the runtime alive for the entire event loop.
     let runtime = build_runtime().expect("failed to build Pluck's async runtime");
     tauri::async_runtime::set(runtime.handle().clone());
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(config::ConfigLock::default())
@@ -39,8 +45,10 @@ pub fn run() {
             Ok(())
         })
         .on_page_load(|webview, payload| {
-            if webview.label() == "popup" && matches!(payload.event(), PageLoadEvent::Started) {
-                windows::loading(webview.app_handle());
+            if matches!(webview.label(), "popup" | "toolbar")
+                && matches!(payload.event(), PageLoadEvent::Started)
+            {
+                windows::loading(webview.app_handle(), webview.label());
             }
         })
         .on_window_event(windows::on_window_event)
@@ -51,11 +59,20 @@ pub fn run() {
             system::open_settings,
             system::open_accessibility,
             system::popup_ready,
+            system::resize_popup,
             system::set_popup_pinned,
             system::hide_popup,
             system::copy_result,
-            translation::start_ai_stream,
-            translation::cancel_ai_stream,
+            toolbar::toolbar_ready,
+            toolbar::size_toolbar,
+            toolbar::choose_action,
+            commands::context::disable_source_app,
+            toolbar::hide_toolbar,
+            execution::start_action,
+            execution::cancel_action,
+            execution::reserve_trial,
+            execution::test_action,
+            execution::cancel_test_action,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Pluck")

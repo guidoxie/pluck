@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Window subscriptions only. System access and plugin operations stay in Rust.",
-  "windows": ["settings", "popup"],
+  "windows": ["settings", "popup", "toolbar"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten"

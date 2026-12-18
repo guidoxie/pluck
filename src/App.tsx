@@ -1,8 +1,12 @@
 import { PopupWindow } from "./windows/PopupWindow";
 import { SettingsWindow } from "./windows/SettingsWindow";
 
+import { ToolbarWindow } from "./windows/ToolbarWindow";
+
 export default function App({ label }: { label: string | null }) {
   switch (label) {
+    case "toolbar":
+      return <ToolbarWindow />;
     case "popup":
       return <PopupWindow />;
     case "settings":

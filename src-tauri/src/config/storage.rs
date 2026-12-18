@@ -1,0 +1,118 @@
+use super::{ConfigError, Settings};
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use std::{
+    fs,
+    io::{ErrorKind, Write},
+    path::PathBuf,
+};
+use tempfile::NamedTempFile;
+
+// Preserve the on-disk format, but keep the document out of the app-wide
+// change events emitted by tauri-plugin-store, even on blacklist-only edits.
+const KEY: &str = "actions-v2";
+const FILE: &str = "settings.json";
+
+pub(super) struct SettingsFile {
+    dir: PathBuf,
+    entries: Map<String, Value>,
+}
+
+impl SettingsFile {
+    pub(super) fn open(dir: PathBuf) -> Result<Self, ConfigError> {
+        let entries = match fs::read(dir.join(FILE)) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| ConfigError::Store)?,
+            Err(e) if e.kind() == ErrorKind::NotFound => Map::new(),
+            Err(_) => return Err(ConfigError::Store),
+        };
+        Ok(Self { dir, entries })
+    }
+
+    pub(super) fn raw(&self) -> Option<&Value> {
+        self.entries.get(KEY)
+    }
+
+    pub(super) fn settings(&self) -> Result<Settings, ConfigError> {
+        match self.raw() {
+            Some(value) => Settings::deserialize(value).map_err(|_| ConfigError::Store),
+            None => Ok(Settings::default()),
+        }
+    }
+
+    // Use a private temporary file in the same directory. Only publish the
+    // new cache after the atomic replacement succeeds, so the caller can
+    // roll back Keychain changes without a partially written settings file.
+    pub(super) fn replace(&mut self, value: Value) -> Result<(), ConfigError> {
+        let mut next = self.entries.clone();
+        next.insert(KEY.into(), value);
+        let bytes = serde_json::to_vec_pretty(&next).map_err(|_| ConfigError::Store)?;
+        fs::create_dir_all(&self.dir).map_err(|_| ConfigError::Store)?;
+        let mut tmp = NamedTempFile::new_in(&self.dir).map_err(|_| ConfigError::Store)?;
+        tmp.write_all(&bytes).map_err(|_| ConfigError::Store)?;
+        tmp.as_file().sync_all().map_err(|_| ConfigError::Store)?;
+        tmp.persist(self.dir.join(FILE))
+            .map_err(|_| ConfigError::Store)?;
+        self.entries = next;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn reads_existing_settings_and_preserves_unrelated_keys_on_replace() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        let mut saved = Settings::default();
+        saved.actions[4].script = "function transform(text) { return text.trim(); }".into();
+        saved.blacklist.push("org.example.App".into());
+        let original = json!({"translation": {"configured": true}, KEY: saved});
+        fs::write(&path, original.to_string()).unwrap();
+
+        let mut file = SettingsFile::open(dir.path().into()).unwrap();
+        assert_eq!(file.settings().unwrap(), saved);
+        saved.actions.swap(0, 4);
+        file.replace(serde_json::to_value(&saved).unwrap()).unwrap();
+        assert_eq!(file.settings().unwrap(), saved);
+        let reopened = SettingsFile::open(dir.path().into()).unwrap();
+        assert_eq!(reopened.settings().unwrap(), saved);
+        assert_eq!(reopened.entries["translation"], original["translation"]);
+        assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o077, 0);
+    }
+
+    #[test]
+    fn invalid_settings_cannot_silently_reset_the_blacklist() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        for data in ["{", "[]", r#"{"actions-v2":null}"#, r#"{"actions-v2":{}}"#] {
+            fs::write(&path, data).unwrap();
+            let result = SettingsFile::open(dir.path().into()).and_then(|file| file.settings());
+            assert!(matches!(result, Err(ConfigError::Store)));
+            assert_eq!(fs::read_to_string(&path).unwrap(), data);
+        }
+    }
+
+    #[test]
+    fn failed_replace_leaves_the_last_successful_settings_in_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = SettingsFile::open(dir.path().into()).unwrap();
+        let mut initial = file.settings().unwrap();
+        initial.actions[0].label = "Saved".into();
+        file.replace(serde_json::to_value(&initial).unwrap())
+            .unwrap();
+        // A directory in place of the target file makes the final rename fail.
+        let blocked = dir.path().join("blocked");
+        fs::create_dir_all(blocked.join(FILE)).unwrap();
+        file.dir = blocked.clone();
+        assert!(
+            file.replace(serde_json::to_value(Settings::default()).unwrap())
+                .is_err()
+        );
+        assert_eq!(file.settings().unwrap(), initial);
+        assert_eq!(fs::read_dir(blocked).unwrap().count(), 1);
+    }
+}

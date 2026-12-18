@@ -1,12 +1,12 @@
 import { create } from "zustand";
-import { errorMessage } from "../services/desktop";
+import { errorMessage, newId } from "../services/desktop";
 import { cancelStream, type Selection, type StreamEvent, startStream } from "../services/popup";
 
 type Request = { requestId: string; selection: Selection };
 type Stage =
   | { status: "idle" }
   | { status: "selection-error"; message: string }
-  | (Request & { status: "preview" | "streaming" | "stopping" | "stopped" | "done" })
+  | (Request & { status: "streaming" | "stopping" | "stopped" | "done" })
   | (Request & { status: "error"; message: string });
 
 interface Translation {
@@ -22,14 +22,10 @@ interface Translation {
 }
 
 export const useTranslation = create<Translation>((set, get) => {
-  function begin(selection: Selection, confirmed: boolean) {
-    const requestId = crypto.getRandomValues(new Uint32Array(4)).join("-");
-    if (selection.requiresConfirmation && !confirmed) {
-      set({ stage: { status: "preview", requestId, selection }, content: "" });
-      return;
-    }
+  function begin(selection: Selection) {
+    const requestId = newId();
     set({ stage: { status: "streaming", requestId, selection }, content: "" });
-    startStream(requestId, selection.text, confirmed).catch((error) => {
+    startStream(requestId, selection.selectionId).catch((error) => {
       get().stream({ kind: "error", requestId, message: errorMessage(error) });
     });
   }
@@ -38,12 +34,12 @@ export const useTranslation = create<Translation>((set, get) => {
     stage: { status: "idle" },
     content: "",
     pinned: false,
-    select: (selection) => begin(selection, false),
+    select: begin,
     submit(request) {
-      // A queued click must never confirm a newer selection, even with identical text.
+      // Only retry the current execution, including when a newer selection has identical text.
       const { stage } = get();
       if (stage !== request || stage.status === "streaming" || stage.status === "stopping") return;
-      begin(request.selection, request.selection.requiresConfirmation);
+      begin(request.selection);
     },
     stream(event) {
       const { stage, content } = get();
@@ -56,7 +52,7 @@ export const useTranslation = create<Translation>((set, get) => {
           set({
             stage: content.trim()
               ? { ...stage, status: "done" }
-              : { ...stage, status: "error", message: "翻译服务没有返回内容。" },
+              : { ...stage, status: "error", message: "动作没有返回内容。" },
           });
           break;
         case "error":

@@ -24,10 +24,13 @@ impl SelectionText {
 pub struct Selection {
     pub content: SelectionText,
     pub source_app: String,
+    pub bundle_id: Option<String>,
 }
 
 #[derive(Debug, Error, PartialEq)]
 pub enum SelectionError {
+    #[error("此应用已加入黑名单，未读取选区。")]
+    Blocked,
     #[error("请在“系统设置 → 隐私与安全性 → 辅助功能”中允许 Pluck 读取选区。")]
     Permission,
     #[error("请先在其他应用中选中文字，再按快捷键。")]
@@ -69,8 +72,16 @@ fn check_pid(expected: Option<i32>, current: i32) -> Result<(), SelectionError> 
     Ok(())
 }
 
+fn is_blocked(bundle: Option<&str>, blacklist: &[String]) -> bool {
+    bundle.is_some_and(|id| {
+        blacklist
+            .iter()
+            .any(|item| crate::config::matches_bundle_id(id, item))
+    })
+}
+
 /// Run on a blocking worker, with one selection read in flight at a time.
-pub fn read(expected_pid: Option<i32>) -> Result<Selection, SelectionError> {
+pub fn read(expected_pid: Option<i32>, blacklist: &[String]) -> Result<Selection, SelectionError> {
     autoreleasepool(|_| {
         if !accessibility::is_trusted() {
             return Err(SelectionError::Permission);
@@ -83,6 +94,10 @@ pub fn read(expected_pid: Option<i32>) -> Result<Selection, SelectionError> {
         check_pid(expected_pid, pid)?;
         if pid as u32 == std::process::id() {
             return Err(SelectionError::Empty);
+        }
+        let bundle = app.bundleIdentifier().map(|id| id.to_string());
+        if is_blocked(bundle.as_deref(), blacklist) {
+            return Err(SelectionError::Blocked);
         }
 
         let check_source = || {
@@ -121,12 +136,13 @@ pub fn read(expected_pid: Option<i32>) -> Result<Selection, SelectionError> {
         )?;
         let source_app = app
             .localizedName()
-            .or_else(|| app.bundleIdentifier())
             .map(|name| name.to_string())
+            .or_else(|| bundle.clone())
             .unwrap_or_default();
         Ok(Selection {
             content,
             source_app,
+            bundle_id: bundle,
         })
     })
 }
@@ -134,6 +150,15 @@ pub fn read(expected_pid: Option<i32>) -> Result<Selection, SelectionError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blacklist_uses_exact_bundle_ids_not_names_or_prefixes() {
+        let list = vec![" com.Example.App ".to_owned()];
+        assert!(is_blocked(Some("com.example.app"), &list));
+        assert!(!is_blocked(Some("com.example.app.beta"), &list));
+        assert!(!is_blocked(Some("App"), &list));
+        assert!(!is_blocked(None, &list));
+    }
 
     #[test]
     fn queued_read_requires_the_original_frontmost_process() {

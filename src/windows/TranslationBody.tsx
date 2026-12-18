@@ -10,28 +10,16 @@ export function TranslationBody() {
   const follow = useRef(true);
 
   useLayoutEffect(() => {
-    if (content && follow.current) bottom.current?.scrollIntoView({ block: "nearest" });
-  }, [content]);
+    if (content && "selection" in stage && stage.selection.kind === "ai" && follow.current)
+      bottom.current?.scrollIntoView({ block: "nearest" });
+  }, [content, stage]);
 
   if (stage.status === "idle" || stage.status === "selection-error") {
     return (
       <div className="m-auto flex flex-col items-center gap-3 p-6 text-center text-muted">
         <TextCursorInput size={26} />
-        <p role="status">{stage.status === "idle" ? "选中文本后按 ⌥ D 翻译" : stage.message}</p>
+        <p role="status">{stage.status === "idle" ? "选中文字后按 ⌥D 选择动作" : stage.message}</p>
       </div>
-    );
-  }
-
-  if (stage.status === "preview") {
-    return (
-      <section className="flex min-h-0 flex-1 flex-col gap-2 px-4 py-3">
-        <p role="status" className="text-warning">
-          无法确认选区。请核对下方内容，确认后才会发送给模型服务。
-        </p>
-        <pre className="flex-1 overflow-auto whitespace-pre-wrap rounded-lg border border-line bg-canvas p-2.5 font-mono text-xs leading-5">
-          {stage.selection.text}
-        </pre>
-      </section>
     );
   }
 
@@ -45,10 +33,17 @@ export function TranslationBody() {
       <blockquote className="mb-3 line-clamp-2 border-accent/50 border-l-2 pl-2 text-muted text-xs leading-5">
         {stage.selection.text}
       </blockquote>
-      {content && <TranslationText text={content} />}
+      {content &&
+        (stage.selection.kind === "tool" ? (
+          <pre className="select-text overflow-auto whitespace-pre rounded-lg bg-canvas p-3 font-mono text-[13px] leading-5">
+            {content}
+          </pre>
+        ) : (
+          <TranslationText text={content} />
+        ))}
       {stage.status === "streaming" && !content && (
         <p role="status" className="flex items-center gap-1.5 text-accent">
-          <LoaderCircle size={15} className="animate-spin" /> 正在翻译…
+          <LoaderCircle size={15} className="animate-spin" /> 正在处理…
         </p>
       )}
       {stage.status === "error" && (
@@ -56,7 +51,7 @@ export function TranslationBody() {
           {stage.message}
         </p>
       )}
-      {stage.status === "stopped" && <p className="hint mt-2">翻译已停止</p>}
+      {stage.status === "stopped" && <p className="hint mt-2">已停止执行</p>}
       <div ref={bottom} />
     </div>
   );

@@ -13,7 +13,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&settings, &access, &separator, &quit])?;
     TrayIconBuilder::with_id("pluck")
         .native_icon(NativeIcon::Bookmarks)
-        .tooltip("Pluck · ⌥D 翻译选区")
+        .tooltip("Pluck · ⌥D 显示划词浮条")
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "settings" => {

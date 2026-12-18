@@ -4,13 +4,24 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { errorMessage, isRecord } from "./desktop";
 
-export const startStream = (requestId: string, text: string, confirmed: boolean) =>
-  invoke<void>("start_ai_stream", { requestId, text, confirmed });
-export const cancelStream = (requestId: string) => invoke<void>("cancel_ai_stream", { requestId });
+export const startStream = (requestId: string, selectionId: string) =>
+  invoke<void>("start_action", { requestId, selectionId });
+export const cancelStream = (requestId: string) => invoke<void>("cancel_action", { requestId });
 export const copyResult = (text: string) => invoke<void>("copy_result", { text });
 export const setPinned = (pinned: boolean) => invoke<void>("set_popup_pinned", { pinned });
 export const hidePopup = () => invoke<void>("hide_popup");
 export const startPopupDrag = () => getCurrentWebviewWindow().startDragging();
+
+export type ResizeEdge = "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "nw";
+export function resizePopup(
+  edge: ResizeEdge,
+  startWidth: number,
+  startHeight: number,
+  dx: number,
+  dy: number,
+) {
+  return invoke<void>("resize_popup", { request: { edge, startWidth, startHeight, dx, dy } });
+}
 
 export async function popupPosition() {
   const popup = getCurrentWebviewWindow();
@@ -24,8 +35,10 @@ export const movePopup = (x: number, y: number) =>
 export interface Selection {
   text: string;
   sourceApp: string;
-  actionId: "translate";
-  requiresConfirmation: boolean;
+  selectionId: string;
+  actionId: string;
+  label: string;
+  kind: "ai" | "tool";
 }
 
 export type StreamEvent =
@@ -54,17 +67,23 @@ export function subscribePopup(handlers: PopupHandlers): UnlistenFn {
     "pluck:selection": (payload) => {
       if (
         isRecord(payload) &&
-        payload.actionId === "translate" &&
+        typeof payload.selectionId === "string" &&
+        payload.selectionId &&
+        typeof payload.actionId === "string" &&
+        payload.actionId &&
+        typeof payload.label === "string" &&
+        (payload.kind === "ai" || payload.kind === "tool") &&
         typeof payload.text === "string" &&
         typeof payload.sourceApp === "string" &&
-        typeof payload.requiresConfirmation === "boolean" &&
         payload.text.trim()
       ) {
         handlers.select({
           text: payload.text,
           sourceApp: payload.sourceApp,
           actionId: payload.actionId,
-          requiresConfirmation: payload.requiresConfirmation,
+          selectionId: payload.selectionId,
+          label: payload.label,
+          kind: payload.kind,
         });
       } else {
         handlers.error("未能读取选中的文本。");
