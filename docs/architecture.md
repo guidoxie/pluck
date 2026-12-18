@@ -3,6 +3,8 @@
 > Bundle Identifier：`com.code2mato.pluck`
 >
 > 目标平台：macOS（Apple Silicon `arm64`），超轻量、常驻菜单栏的 AI 划词与摘录工具。
+>
+> 前六节描述初始骨架与目标架构。当前实现范围见[第 7 节](#7-分阶段实现路线)，启动步骤见 [README](../README.md)。
 
 ---
 
@@ -75,15 +77,15 @@
        ▼
 [Rust 系统层]
   1. 校验前台 App 是否在黑名单（如密码管理器 / 游戏 / 绘图软件）
-  2. 获取选中文本（优先 macOS Accessibility API；失败则备份剪贴板 → 模拟 Cmd+C → 读取 → 还原剪贴板）
+  2. 读取选区（直接读取 → 按范围读取 → 按需启用辅助功能树并重试 → 备份、复制、校验与还原）
   3. 读取鼠标当前坐标（完成多屏与 Retina 缩放比换算及屏幕边界防溢出钳制）
   4. 定位并显示预热好的 toolbar（M1 先直接显示 popup）
-  5. 通过 Tauri Event 通知前端：emit("pluck:selection", { text, sourceApp, actionId })
+  5. 向 popup 发送 pluck:selection，包含 { text, sourceApp, actionId, requiresConfirmation }
        │
        ▼
 [React 前端层]
-  6. 接收事件，清空旧内容并进入加载态
-  7. 调用 Rust Command 发起 AI 流式请求（带 requestId，支持随时取消上一次生成）
+  6. 清空旧内容。requiresConfirmation 必须为布尔值，为 true 时先展示本地预览，等待用户确认
+  7. 调用 start_ai_stream({ requestId, text, confirmed })，由 Rust 复核当前选区与确认状态
   8. 监听统一流式事件逐块渲染 Markdown
 ```
 
@@ -186,6 +188,7 @@ pluck/
         │   ├── mod.rs
         │   ├── accessibility.rs  #   辅助功能权限检测 + 引导跳转系统设置
         │   ├── selection.rs      #   选区文本读取（AX API + 剪贴板无损兜底）
+        │   ├── popup.rs          #   结果卡片在全屏桌面上的可见性
         │   ├── panel.rs          #   (M2) NSPanel 封装（不抢焦点、全屏置顶）
         │   └── monitor.rs        #   (M2) 全局鼠标划词监听与防误触过滤
         └── commands/             # [新增]
@@ -199,8 +202,8 @@ pluck/
 ## 6. macOS 开发核心避坑清单
 
 1. **辅助功能权限（Accessibility）**：读取选区和全局鼠标监听都需要用户授予「系统设置 → 隐私与安全性 → 辅助功能」权限；启动时通过 `AXIsProcessTrustedWithOptions` 检测并引导授权。
-2. **剪贴板无损兜底**：模拟 `Cmd+C` 前记录当前剪贴板文本与 `changeCount`，读取选区后短延迟还原原剪贴板内容，不破坏用户日常复制。
-3. **不抢焦点与全屏覆盖**：普通窗口在 macOS 全屏应用上方弹出时会触发桌面切换，必须使用 `NSPanel`（`NonactivatingPanel` + `canJoinAllSpaces`）。
+2. **剪贴板无损兜底**：模拟 `Cmd+C` 前按项备份每种格式的数据与 `changeCount`。在主线程访问 AppKit，等待复制与焦点检查在后台完成。临时缺失的格式在所有者不变时重试一次。仅对自动生成、临时内容、浏览器智能粘贴这三种标记允许无载荷，保留标记本身。受保护或无法备份的内容阻止模拟复制，检测到并发更新时不覆盖新内容。
+3. **全屏覆盖与键盘焦点**：置顶层级只控制同一桌面内的顺序。预热时仅为结果卡片配置 `CanJoinAllSpaces` 和 `FullScreenAuxiliary`，macOS 13 及以上再加 `CanJoinAllApplications`，允许它出现在其他应用的全屏桌面。卡片显示时仍获取键盘焦点，支持 `Esc` 和失焦隐藏。M2 再为不激活应用的悬浮交互引入 `NSPanel`。
 4. **多显示器与 Retina 坐标**：统一处理物理像素与逻辑像素（`scale_factor`）及屏幕边界钳制，防止悬浮窗在屏幕边缘被裁切。
 5. **自动划词防误触（M2）**：鼠标按下到抬起需校验拖拽距离阈值（或短时双击）、排除拖拽标题栏/滚动条场景，并支持按 Bundle ID 配置应用黑名单。
 
@@ -208,12 +211,15 @@ pluck/
 
 ## 7. 分阶段实现路线
 
-### M1：最小可用闭环（直接从当前骨架开始）
+### M1：快捷键划词翻译
 
-- 补装前端基础依赖（Tailwind CSS、`lucide-react`、`react-markdown`、`zustand`）与核心 Tauri 插件（`global-shortcut`、`store`、`clipboard-manager`）
-- 配置菜单栏托盘、隐藏 Dock 图标，并将默认窗口改为 `settings` + 新增预热隐藏的 `popup` 窗口
-- 实现 Rust 侧 `macos/selection.rs`（选区读取）与 `commands/ai.rs`（先支持至少 1 个本地 CLI Provider + 1 个 OpenAI 兼容 Provider，支持流式输出与取消）
-- 实现核心闭环：**全局快捷键（如 `Option + D`）→ 读取当前选中文本 → 鼠标附近弹出 `popup` → 实时流式展示结果**
+- 采用第 1 节列出的前端依赖与三个核心插件。两个窗口 `settings` 和 `popup` 启动时隐藏。插件由 Rust 调用，两个窗口均可订阅和取消订阅事件。仅 `popup` 额外获准发起系统拖动和设置窗口位置。标题栏主键按下时由系统接管拖动。对于没有报告按键按住状态的输入，按帧合并位移，只保留最新目标。按钮和正文不参与拖动。
+- **`Option+D` → 读取选区 → 在鼠标附近弹出结果卡片 → 流式翻译为简体中文**。首次保存模型服务之前，快捷键只打开设置。操作浮条和鼠标自动监听留到 M2。
+- 按能力读取选区，不依赖应用标识。优先读取 `AXSelectedText`，空值或不支持时使用同一焦点元素的 `AXSelectedTextRange` 和 `AXStringForRange`。权限不足、安全输入、受保护控件或焦点切换时停止。
+- 仍无文本时，检测前台应用是否提供 [Electron 辅助功能开关](https://www.electronjs.org/docs/latest/tutorial/accessibility)。仅在 `AXManualAccessibility` 明确关闭且可写时请求启用。每个运行中的应用实例成功请求一次，等待 50 毫秒后重新检查焦点并重试读取。
+- 普通控件明确报告零长度选区时停止。虚拟编辑器和嵌入式终端可能使用隐藏输入框，此时允许走第 6 节的剪贴板兜底。仅接受本次复制的新内容，依据非空选区的 UTF-16 长度、终端特征或编辑器的 `vscode-editor-data` 判断。明确为空选区时拒绝，缺少依据、数据冲突、多项或可能自动复制整行时仅在本地预览。确认后才能请求模型。
+- `commands/ai.rs` 提供命令入口，`streams.rs` 管理请求及取消，`ai/` 实现 Claude CLI 与 OpenAI 兼容接口。密钥与服务地址[一起保存在钥匙串中](adr/0001-bind-key-to-service.md)。选区和译文不写入 Pluck 的配置或历史。
+- 卡片订阅完成后调用 `popup_ready`，Rust 才向 `popup` 定向发送第 3、4 节的事件。读取失败使用 `pluck:selection-error` 携带 `{ message }`，隐藏后发送 `pluck:popup-hidden` 清理界面。新选区与重试会替换前一次请求。停止保留已有译文，关闭或未钉住时失焦会取消请求并清空卡片。
 
 ### M2：完整划词体验
 

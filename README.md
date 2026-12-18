@@ -1,7 +1,29 @@
-# Tauri + React + Typescript
+# Pluck
 
-This template should help get you started developing with Tauri, React and Typescript in Vite.
+Pluck 是常驻 macOS 菜单栏的划词翻译工具，目标平台为 Apple 芯片。选中文字，按 `Option+D`，即可在鼠标附近查看逐步生成的中文译文。
 
-## Recommended IDE Setup
+## 首次使用
 
-- [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+1. 在装有 Bun、Rust 和 Xcode 命令行工具的 Mac 上运行 `bun install --frozen-lockfile` 和 `bun run tauri dev`。
+2. 从菜单栏的书签图标打开「Pluck 设置」。首次保存前，按快捷键也会打开设置，应用不会读取或发送选区。
+3. 在「系统设置 → 隐私与安全性 → 辅助功能」允许 Pluck 读取选区。回到应用后可在设置中查看授权状态。
+4. 选择模型服务并保存。每次翻译都会把选区交给所选服务处理，使用命令行工具也可能产生网络请求和费用。
+
+| 模型服务 | 配置 |
+| --- | --- |
+| Claude CLI（命令行工具） | 先在终端完成登录。填写 `claude` 或可执行文件的绝对路径，例如 `/opt/homebrew/bin/claude`。需要支持 `--safe-mode` 和 `--include-partial-messages` 的版本。 |
+| OpenAI 兼容接口 | 填写基础地址、模型名和可选密钥。应用会追加 `/chat/completions`。远端使用 HTTPS，本机可用 `http://127.0.0.1:11434/v1`。密钥保存在 macOS 钥匙串，切换地址时需重新填写。 |
+
+卡片支持停止、重新翻译和复制。切换应用时卡片自动隐藏，钉住后可保留当前结果。按 `Esc` 或点关闭按钮会取消生成并清空卡片。关闭设置窗口后应用仍在运行，从菜单栏选择「退出 Pluck」可退出。
+
+在编辑器、浏览器或集成终端中，同样选中文字后按 `Option+D`。直接读取失败时，Pluck 会尝试按选区范围取字，并按需请求支持此功能的 Electron 应用开放辅助功能树。仍读不到时，会尝试备份剪贴板、模拟复制并恢复原内容。
+
+有些编辑器在没有选区时也会复制整行。无法确定复制结果就是选区时，Pluck 先在本地显示原文，点击「确认翻译」才会发送。按 `Esc` 可直接放弃。
+
+## 开发与验证
+
+- `bun run check` 执行前端静态检查、测试与构建，以及 Rust 格式检查、Clippy 和测试。接口测试使用本机回环端口，无需真实密钥。
+- `bun run tauri build --bundles app` 构建 macOS 应用。仅运行 `bun run dev` 会启动前端开发服务器，系统能力需要桌面运行时。
+- 手动验收时，在文本编辑器和浏览器中分别选择一段文字，在屏幕边缘按快捷键。验证空选区不会发送旧剪贴板内容，连续划词时只显示最新结果，停止后不再追加内容。对于需要模拟复制的应用，可事先复制一段富文本，再确认翻译后仍能粘贴原内容。
+
+详见[架构与里程碑](docs/architecture.md)和[术语表](GLOSSARY.md)。
