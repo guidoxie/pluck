@@ -79,7 +79,7 @@ test("the toolbar never displays selection text and waits for a single action cl
     },
   );
   await ready.promise;
-  const actions = [{ id: "json", label: "格式化 JSON", kind: "tool" }];
+  const actions = [{ id: "json", label: "JSON 格式化", kind: "tool" }];
   const data = {
     selectionId: "5",
     sourceApp: "微信",
@@ -92,7 +92,7 @@ test("the toolbar never displays selection text and waits for a single action cl
   expect(html).not.toContain("示例词");
   expect(html).not.toContain("选区不确定");
   expect(html).not.toContain("<pre");
-  expect(html).toContain("格式化 JSON");
+  expect(html).toContain("JSON 格式化");
   expect(calls.map(([cmd]) => cmd)).toEqual(["toolbar_ready"]);
   await chooseAction(current, actions[0]);
   expect(calls[1]).toEqual(["choose_action", { selectionId: "5", actionId: "json" }]);
@@ -117,7 +117,7 @@ test("the card can only retry the chosen action, never sending text or code back
   );
   const dispose = subscribePopup(state());
   await ready.promise;
-  const formatted = { ...selection, actionId: "json", label: "格式化 JSON", kind: "tool" };
+  const formatted = { ...selection, actionId: "json", label: "JSON 格式化", kind: "tool" };
   await emit("pluck:selection", formatted);
   const stale = state().stage;
   expect(starts).toEqual([{ requestId: stale.requestId, selectionId: "7" }]);

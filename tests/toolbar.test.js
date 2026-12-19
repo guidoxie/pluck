@@ -13,7 +13,7 @@ import {
 } from "../src/services/toolbar";
 import { ActionBar } from "../src/windows/ToolbarWindow";
 
-const actions = ["译文", "摘要", "解释", "润色", "格式化 JSON", "时间戳转日期"].map((label, i) => ({
+const actions = ["译文", "摘要", "解释", "润色", "JSON 格式化", "时间戳转换"].map((label, i) => ({
   id: String(i),
   label,
   kind: i < 4 ? "ai" : "tool",
@@ -173,7 +173,7 @@ test("the strip shows four configured actions and the menu without a copy button
     renderToStaticMarkup(createElement(ActionBar, { offer: { ...offer, actions: list } }));
   const html = render(actions);
   expect(html).toContain("润色");
-  expect(html).not.toContain("格式化 JSON");
+  expect(html).not.toContain("JSON 格式化");
   expect(html).not.toContain("复制");
   expect(html.match(/<button /g)).toHaveLength(5);
   expect(html).toContain('aria-expanded="false"');
@@ -192,7 +192,7 @@ test("overflow follows configured order, with separate app and settings controls
       }),
     );
   const html = render(actions.slice(4), true);
-  expect(html).toMatch(/格式化 JSON.*时间戳转日期.*<hr.*在此应用中禁用.*更多设置…/);
+  expect(html).toMatch(/JSON 格式化.*时间戳转换.*<hr.*在此应用中禁用.*更多设置…/);
   expect(html).toContain("Sample");
   const empty = render([], false);
   expect(empty).not.toContain("<hr");

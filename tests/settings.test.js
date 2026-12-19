@@ -34,7 +34,7 @@ const first = {
 const second = { ...first, id: "second", name: "阅读" };
 const cli = { ...newProvider("claude", []), id: "cli" };
 const ai = { ...newAction("ai"), id: "translate", label: "翻译", systemPrompt: "翻译原文" };
-const tool = { ...newAction("tool"), id: "json", label: "格式化 JSON" };
+const tool = { ...newAction("tool"), id: "json", label: "JSON 格式化" };
 const saved = {
   providers: [first, second, cli],
   actions: [ai, tool],
