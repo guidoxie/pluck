@@ -64,6 +64,34 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
+    fn older_services_without_effort_keep_their_ids_and_action_bindings() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = json!(Settings::default());
+        settings["providers"] = json!([
+            {"id": "custom", "kind": "claude", "name": "Claude", "command": "/custom/claude",
+             "baseUrl": "", "model": "haiku", "hasApiKey": false},
+            {"id": "api", "kind": "openai-compatible", "name": "Work", "command": "",
+             "baseUrl": "https://example.org/v1", "model": "model", "hasApiKey": true}
+        ]);
+        settings["actions"][0]["providerId"] = json!("custom");
+        settings["defaultProviderId"] = json!("api");
+        fs::write(dir.path().join(FILE), json!({KEY: settings}).to_string()).unwrap();
+
+        let file = SettingsFile::open(dir.path().into()).unwrap();
+        let mut restored = file.settings().unwrap();
+        restored.normalize().unwrap();
+        assert!(matches!(
+            restored.provider(Some("custom")),
+            Ok(crate::ai::Provider::Agent { kind: crate::ai::Agent::Claude, command, model, effort })
+                if command == "/custom/claude" && model == "haiku" && effort.is_empty()
+        ));
+        for provider in settings["providers"].as_array_mut().unwrap() {
+            provider["effort"] = json!("");
+        }
+        assert_eq!(json!(restored), settings);
+    }
+
+    #[test]
     fn reads_existing_settings_and_preserves_unrelated_keys_on_replace() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(FILE);

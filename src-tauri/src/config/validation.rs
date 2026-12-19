@@ -1,6 +1,6 @@
 use super::{Action, ActionKind, ConfigError, ProviderConfig, ProviderKind, Settings, presets};
-use crate::ai;
-use std::{collections::HashSet, path::Path};
+use crate::{agents, ai};
+use std::collections::HashSet;
 
 fn valid_id(id: &str) -> bool {
     (1..=128).contains(&id.len())
@@ -25,17 +25,28 @@ impl ProviderConfig {
             return Err(ConfigError::Invalid("模型名称不能包含控制字符。"));
         }
         match self.kind {
-            ProviderKind::Claude => {
-                if self.command != "claude"
-                    && (!Path::new(&self.command).is_absolute() || self.command.contains('\0'))
-                {
-                    return Err(ConfigError::Invalid("请填写 claude 或 Claude 的绝对路径。"));
+            ProviderKind::Claude | ProviderKind::Codex | ProviderKind::Pi => {
+                if !agents::valid_command(self.kind, &self.command) {
+                    return Err(ConfigError::Invalid(
+                        "请填写对应智能体的命令名或可执行文件的绝对路径。",
+                    ));
+                }
+                if self.model.trim_start().starts_with('-') {
+                    return Err(ConfigError::Invalid("智能体的模型名称不能以 - 开头。"));
+                }
+                if !agents::valid_effort(self.kind, &self.effort) {
+                    return Err(ConfigError::Invalid("请选择有效的推理强度。"));
                 }
             }
             ProviderKind::OpenAi => {
                 ai::chat_url(&self.base_url)?;
                 if self.model.trim().is_empty() {
                     return Err(ConfigError::Invalid("请填写模型名称。"));
+                }
+                if !self.effort.is_empty() {
+                    return Err(ConfigError::Invalid(
+                        "OpenAI 兼容接口暂不支持设置推理强度。",
+                    ));
                 }
             }
         }
@@ -136,17 +147,66 @@ mod tests {
     use crate::config::test_provider;
 
     #[test]
-    fn claude_accepts_absolute_paths_with_spaces_and_an_optional_model() {
+    fn agents_accept_only_their_own_command_or_an_absolute_path_and_optional_model() {
         let mut provider = test_provider("one");
-        provider.kind = ProviderKind::Claude;
-        provider.model.clear();
-        for invalid in ["claude --print", "./claude", "", "/bi\0n/claude"] {
-            provider.command = invalid.into();
-            assert!(provider.validate().is_err());
-        }
-        for valid in ["claude", "/path with spaces/claude"] {
-            provider.command = valid.into();
+        for (kind, command) in [
+            (ProviderKind::Claude, "claude"),
+            (ProviderKind::Codex, "codex"),
+            (ProviderKind::Pi, "pi"),
+        ] {
+            provider.kind = kind;
+            provider.model.clear();
+            for invalid in ["claude --print", "./codex", "", "/bi\0n/claude", "agy"] {
+                provider.command = invalid.into();
+                assert!(provider.validate().is_err());
+            }
+            for name in ["claude", "codex", "pi"] {
+                provider.command = name.into();
+                assert_eq!(provider.validate().is_ok(), name == command);
+            }
+            provider.command = "/path with spaces/agent".into();
             provider.validate().unwrap();
+            for invalid in ["--help", " -v", "a\nb"] {
+                provider.model = invalid.into();
+                assert!(provider.validate().is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn effort_is_optional_and_limited_to_agent_presets() {
+        let mut provider = test_provider("one");
+        for effort in [
+            "", "low", "medium", "high", "xhigh", "max", "ultra", "off", "minimal", "none", "auto",
+            "--help", "high\n",
+        ] {
+            provider.effort = effort.into();
+            provider.kind = ProviderKind::OpenAi;
+            assert_eq!(provider.validate().is_ok(), effort.is_empty());
+            provider.kind = ProviderKind::Codex;
+            provider.command = "codex".into();
+            assert_eq!(
+                provider.validate().is_ok(),
+                matches!(
+                    effort,
+                    "" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | "minimal" | "none"
+                )
+            );
+            provider.kind = ProviderKind::Claude;
+            provider.command = "claude".into();
+            assert_eq!(
+                provider.validate().is_ok(),
+                matches!(effort, "" | "low" | "medium" | "high" | "xhigh" | "max")
+            );
+            provider.kind = ProviderKind::Pi;
+            provider.command = "pi".into();
+            assert_eq!(
+                provider.validate().is_ok(),
+                matches!(
+                    effort,
+                    "" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+                )
+            );
         }
     }
 

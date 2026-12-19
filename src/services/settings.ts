@@ -3,13 +3,91 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { errorMessage, isRecord } from "./desktop";
 
+export const agentKinds = ["codex", "claude", "pi"] as const;
+export type AgentKind = (typeof agentKinds)[number];
+
+export const agentNames: Record<AgentKind, string> = {
+  codex: "Codex",
+  claude: "Claude Code",
+  pi: "Pi",
+};
+
+export interface DetectedAgent {
+  kind: AgentKind;
+  path: string | null;
+}
+
+function isAgentKind(kind: unknown): kind is AgentKind {
+  return agentKinds.some((agent) => kind === agent);
+}
+
+export const effortLabels = {
+  "": "跟随智能体",
+  none: "关闭",
+  off: "关闭",
+  minimal: "最低",
+  low: "低",
+  medium: "中",
+  high: "高",
+  xhigh: "极高",
+  max: "最高",
+  ultra: "超高",
+};
+
+export type Effort = keyof typeof effortLabels;
+
+export function isEffort(kind: ProviderConfig["kind"], value: unknown): value is Effort {
+  if (value === "") return true;
+  if (kind === "openai-compatible") return false;
+  switch (value) {
+    case "none":
+    case "ultra":
+      return kind === "codex";
+    case "minimal":
+      return kind !== "claude";
+    case "off":
+      return kind === "pi";
+    default:
+      return (
+        value === "low" ||
+        value === "medium" ||
+        value === "high" ||
+        value === "xhigh" ||
+        value === "max"
+      );
+  }
+}
+
+export async function detectAgents(): Promise<DetectedAgent[]> {
+  const result = await invoke<unknown>("detect_agents");
+  const invalid = "无法识别智能体检测结果。";
+  if (!Array.isArray(result) || result.length !== agentKinds.length) {
+    throw new Error(invalid);
+  }
+  const seen = new Set<AgentKind>();
+  return result.map((item: unknown) => {
+    if (!isRecord(item)) throw new Error(invalid);
+    const { kind, path } = item;
+    if (
+      !isAgentKind(kind) ||
+      seen.has(kind) ||
+      (path !== null && (typeof path !== "string" || !path.startsWith("/") || path.includes("\0")))
+    ) {
+      throw new Error(invalid);
+    }
+    seen.add(kind);
+    return { kind, path };
+  });
+}
+
 export interface ProviderConfig {
   id: string;
   name: string;
-  kind: "claude" | "openai-compatible";
+  kind: AgentKind | "openai-compatible";
   command: string;
   baseUrl: string;
   model: string;
+  effort: Effort;
   hasApiKey: boolean;
 }
 
@@ -39,17 +117,18 @@ export type KeyChanges = ReadonlyMap<string, string | null>;
 
 function parseProvider(value: unknown): ProviderConfig {
   if (isRecord(value)) {
-    const { id, name, kind, command, baseUrl, model, hasApiKey } = value;
+    const { id, name, kind, command, baseUrl, model, effort = "", hasApiKey } = value;
     if (
       typeof id === "string" &&
       typeof name === "string" &&
-      (kind === "claude" || kind === "openai-compatible") &&
+      (isAgentKind(kind) || kind === "openai-compatible") &&
+      isEffort(kind, effort) &&
       typeof command === "string" &&
       typeof baseUrl === "string" &&
       typeof model === "string" &&
       typeof hasApiKey === "boolean"
     ) {
-      return { id, name, kind, command, baseUrl, model, hasApiKey };
+      return { id, name, kind, command, baseUrl, model, effort, hasApiKey };
     }
   }
   throw new Error("无法识别模型服务设置。");

@@ -1,4 +1,5 @@
 mod actions;
+mod agents;
 mod ai;
 mod commands;
 mod config;
@@ -54,6 +55,9 @@ pub fn run() {
         .on_window_event(windows::on_window_event)
         .invoke_handler(tauri::generate_handler![
             system::get_settings,
+            system::detect_agents,
+            system::list_agent_models,
+            system::cancel_agent_models,
             system::save_settings,
             system::get_status,
             system::open_settings,

@@ -125,22 +125,42 @@ Rust 直接管理应用数据目录下的 `settings.json`，沿用 `actions-v2` 
 ### 支持两类 Provider（可按 AI 动作分别绑定）
 
 1. **`openai-compatible`（HTTP API）**：兼容 OpenAI / DeepSeek / 豆包 / 本地 Ollama（`http://127.0.0.1:11434/v1`）等，走 Rust 侧 `reqwest` SSE 流式解析，无 CORS 问题。
-2. **`claude`（Claude 命令行工具）**：使用 `tokio::process::Command` 直接启动已登录的 Claude，禁用工具和会话持久化，解析流式输出。支持配置可执行文件路径和可选模型名。
+2. **智能体**：使用 `tokio::process::Command` 直接启动已登录的 Codex（`codex`）、Claude Code（`claude`）或 Pi（`pi`）。每次独立处理文字，限制工具并关闭本机会话保存。各自解析输出，只向结果卡片发送回答正文。
 
 M2 支持同时保存多套有名称的模型服务，包括多套使用相同接口的配置。服务不区分翻译、总结等用途。各套配置独立保存地址和模型名，密钥按服务分别存入钥匙串并[校验服务地址](adr/0001-bind-key-to-service.md)。
 
 创建 AI 动作只需填写名称和系统提示词。用户可按名称指定服务，未指定时跟随默认模型服务。指定的服务失效时提示重新选择，不自动改发其他服务。
 
-选区原文作为独立的用户消息传入，系统提示词不做 `{{text}}` 插值。OpenAI 兼容接口分别使用 `system` 和 `user` 消息，Claude 命令行分别通过 `--system-prompt` 和标准输入接收，原文前不再追加固定的翻译指令。
+选区原文作为独立的用户消息传入，系统提示词不做 `{{text}}` 插值。OpenAI 兼容接口分别使用 `system` 和 `user` 消息，智能体从标准输入接收原文。系统提示词独立传递，原文前不再追加固定的翻译指令。
 
 例如，默认服务是「本机模型」，「翻译」跟随默认服务，「总结」固定使用「云端模型」。更换默认服务只影响翻译。删除「云端模型」后，总结动作会提示重新选择服务，原文不会转交本机模型。
+
+### 智能体检测与配置
+
+「模型服务」保留左侧服务列表和右侧编辑区。点击「添加智能体」时，只有设置窗口可调用 `detect_agents`，返回三项 `{ kind, path }`，未找到时 `path` 为 `null`。Rust 检查文件及可执行权限，不启动智能体、不验证登录、不读取选区。下拉列表优先显示检测到的智能体，支持为未检测到的智能体手动指定路径。
+
+检测、模型目录查询、试运行和划词共用执行路径解析规则。绝对路径只指向指定文件。自动查找 `codex` 时，独立安装的命令优先于 ChatGPT 内置版，即使后者在继承的 `PATH` 中排在前面。找不到独立版时，依次检查 `PATH` 中的内置版、`/Applications/ChatGPT.app` 和 `~/Applications/ChatGPT.app`。此规则仅用于定位 Codex，启动或调用失败时不切换版本重试。
+
+选中智能体才创建模型服务草稿，预填唯一名称和命令名。模型与推理强度 `effort` 均可选，空字符串表示跟随智能体。旧配置缺少该字段时按空字符串处理，原有 Claude 服务标识、路径、模型及动作关联不变。服务类型保存后固定，重复添加同一智能体会得到新的服务标识。详见[智能体与模型服务的关系](adr/0003-bind-actions-to-services-not-cli-detection.md)。
+
+进入智能体编辑区或手动刷新时，设置窗口调用 `list_agent_models({ requestId, kind, command })`。命令只接受对应的预设命令名或已保存的同类智能体绝对路径。Rust 在临时目录中运行 `codex debug models --bundled`、Claude Code 的 `initialize` 控制请求或 Pi 的离线 `get_available_models` 请求，不发送用户消息。只返回 `{ id, name, efforts }` 列表，不下发原始响应或将目录写入设置。查询独立于试运行，切换服务时用 `cancel_agent_models({ requestId })` 取消，超时或取消时终止进程组并回收子进程。
+
+`efforts` 为 `null` 时表示档位未知，空数组表示不支持调节。选择已知模型时只显示它支持的档位，已有强度不兼容时恢复默认。手填未知模型仍可使用通用档位。刷新失败不改写草稿，当前服务可继续使用上次成功读取的目录。两端按智能体校验可选强度，避免将任意参数传入命令。
+
+试运行与划词共用命令行适配器。每次启动都使用独立的临时工作目录和进程组。智能体无法启动、产生工具调用事件或未正常完成时报告错误。停止和超时会终止进程组并回收直接子进程，防止命令行包装程序退出后留下模型进程。
+
+| 智能体 | 本机会话和工具限制 | 提示词、推理强度与输出 |
+| --- | --- | --- |
+| Codex | [`exec --ephemeral --ignore-user-config`](https://developers.openai.com/codex/noninteractive/)，关闭命令执行、网页搜索、插件等功能，使用只读沙箱并拒绝提权。跳过用户 `config.toml`，包括其中的服务地址和模型设置。 | 通过 [`developer_instructions`](https://developers.openai.com/codex/config-reference/) 和 `model_reasoning_effort` 传入配置，解析 `--json` 事件，等 `turn.completed` 后显示最终答案。 |
+| Claude Code | `--safe-mode --tools "" --no-session-persistence` | 使用 `--system-prompt` 和 `--effort`，从 `stream-json` 提取正文增量，只有最终结果时一次显示。 |
+| Pi | `--no-session --no-tools --no-mcp`，关闭扩展、技能、提示模板和项目上下文。 | 使用 `--system-prompt` 和 `--thinking`，从 `--mode json` 提取正文增量，核对最终消息并等待 `agent_settled`。 |
 
 ### 本地 CLI 模式避坑约束
 
 1. **首字延迟（TTFT）控制**：Agent 类 CLI 冷启动可能耗时 2~5 秒，建议为高频翻译/查词动作绑定轻量模型或本地 Ollama，深度解释再走重型 CLI；CLI 调用优先加非交互/禁用工具/快速模型参数。
 2. **macOS `.app` 丢失 `PATH` 问题**：从 Finder 或开机自启打开的 `.app` 不会加载 `~/.zshrc`。配置支持绝对路径，同时 Rust 启动子进程时主动合并常见路径（`/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.cargo/bin`）。
 3. **严禁拼接 Shell 命令**：划词内容常包含引号、换行、`$()`、反引号等特殊字符，禁止使用 `sh -c`。必须用 `Command::new(bin).args(args)` 直接传参，并优先通过 **`stdin` 管道**传入 Prompt 与选中文本。
-4. **过滤终端控制符与错误输出**：子进程注入 `NO_COLOR=1`、`TERM=dumb`；仅流式转发 `stdout`（支持纯文本透传与 `stream-json` 解析），`stderr` 仅在退出码非 0 时作为错误提示展示。
+4. **过滤终端控制符与错误输出**。子进程注入 `NO_COLOR=1`、`TERM=dumb`。只从 `stdout` 事件提取正文，过滤推理和过程信息。退出失败时根据 `stderr` 区分参数不支持等情况，避免显示可能含原文或凭据的诊断内容。
 
 ---
 

@@ -32,13 +32,14 @@ tokio = { version = "1", features = ["process", "io-util", "sync", "time", "macr
 tokio-util = { version = "0.7", features = ["rt"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
 core-foundation = "0.10"
 core-graphics = { version = "0.25", features = ["elcapitan"] }
 dispatch2 = "0.3"
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace", "NSRunningApplication", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSWindow", "libc", "NSPanel", "NSColor", "NSView", "NSGraphics", "NSScreen", "NSEvent", "NSTrackingArea", "block2"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSData", "NSEnumerator"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSFileManager", "NSString", "NSData", "NSEnumerator"] }
 security-framework = "3"
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

@@ -122,22 +122,41 @@ mod tests {
     }
 
     #[test]
-    fn rejects_bad_secrets_and_unknown_or_cli_recipients() {
+    fn rejects_bad_secrets_and_unknown_recipients() {
         let previous = two_providers();
         let mut next = previous.clone();
-        next.providers[1].kind = ProviderKind::Claude;
-        let mut previous = next.clone();
         for (id, key) in [
             ("one", ""),
             ("one", "bad key"),
             ("one", "bad\nkey"),
             ("missing", "secret"),
-            ("two", "secret"),
         ] {
             let keys = ApiKeys::from([(id.into(), Some(key.into()))]);
             assert!(prepare(&previous, &mut next, keys).is_err());
         }
-        previous.providers[1].kind = ProviderKind::OpenAi;
-        assert!(prepare(&previous, &mut next, ApiKeys::new()).is_err());
+    }
+
+    #[test]
+    fn agents_cannot_claim_api_keys_or_change_the_kind_of_a_saved_service() {
+        let previous = two_providers();
+        for kind in [ProviderKind::Claude, ProviderKind::Codex, ProviderKind::Pi] {
+            let mut agent = previous.clone();
+            agent.providers[1].kind = kind;
+            assert!(prepare(&previous, &mut agent, ApiKeys::new()).is_err());
+            let mut next = agent.clone();
+            let keys = ApiKeys::from([("two".into(), Some("secret".into()))]);
+            assert!(prepare(&agent, &mut next, keys).is_err());
+            next.providers[1].has_api_key = true;
+            assert!(
+                prepare(&agent, &mut next, ApiKeys::new())
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(!next.providers[1].has_api_key);
+            next.providers[1].kind = ProviderKind::Claude;
+            if kind != ProviderKind::Claude {
+                assert!(prepare(&agent, &mut next, ApiKeys::new()).is_err());
+            }
+        }
     }
 }

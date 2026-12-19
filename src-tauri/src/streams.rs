@@ -57,6 +57,7 @@ impl Card {
 pub struct Streams {
     card: Mutex<Card>,
     trial: Mutex<Slot>,
+    models: Mutex<Slot>,
     pub tasks: TaskTracker,
 }
 
@@ -196,6 +197,21 @@ impl Streams {
             .unwrap_or_else(PoisonError::into_inner)
             .cancel(id);
     }
+
+    pub fn begin_models(&self, id: &str) -> Result<CancellationToken, &'static str> {
+        let mut slot = self.models.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.tasks.is_closed() {
+            return Err("应用正在退出。");
+        }
+        slot.replace(id)
+    }
+
+    pub fn cancel_models(&self, id: Option<&str>) {
+        self.models
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .cancel(id);
+    }
 }
 
 // Keep the event loop alive until clipboard restoration and child reaping finish.
@@ -205,6 +221,7 @@ pub fn on_exit(app: &AppHandle, event: tauri::RunEvent) {
         let first = streams.tasks.close();
         streams.reset();
         streams.cancel_trial(None);
+        streams.cancel_models(None);
         if !streams.tasks.is_empty() {
             api.prevent_exit();
             if first {

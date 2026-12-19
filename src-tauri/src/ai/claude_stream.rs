@@ -16,6 +16,14 @@ impl Decoder {
         match item["type"].as_str() {
             Some("stream_event") => {
                 let event = &item["event"];
+                if event["type"] == "content_block_start"
+                    && matches!(
+                        event["content_block"]["type"].as_str(),
+                        Some("tool_use" | "server_tool_use")
+                    )
+                {
+                    return Err(AiError::Rejected);
+                }
                 if event["type"] == "content_block_delta" && event["delta"]["type"] == "text_delta"
                 {
                     let text = event["delta"]["text"]
@@ -84,6 +92,13 @@ mod tests {
     fn rejects_error_results_malformed_or_truncated_output() {
         let mut decoder = Decoder::default();
         let mut emit = |_: &str| panic!();
+        assert!(matches!(
+            decoder.line(
+                br#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use"}}}"#,
+                &mut emit
+            ),
+            Err(AiError::Rejected)
+        ));
         assert!(matches!(
             decoder.line(
                 br#"{"type":"result","is_error":true,"result":"secret"}"#,

@@ -1,20 +1,28 @@
 mod claude;
 mod claude_stream;
+mod cli;
+mod codex;
+mod codex_stream;
 mod openai;
+mod pi;
+mod pi_stream;
 mod sse;
 
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
+pub use cli::Agent;
 pub use openai::chat_url;
 
 const TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_FRAME_BYTES: usize = 1024 * 1024;
 
 pub enum Provider {
-    Claude {
+    Agent {
+        kind: Agent,
         command: String,
         model: String,
+        effort: String,
     },
     OpenAi {
         base_url: String,
@@ -33,12 +41,14 @@ pub enum AiError {
     Network,
     #[error("模型服务返回 HTTP {0}，请检查服务地址、模型、密钥和可用额度。")]
     Http(u16),
-    #[error("无法启动 Claude，请检查安装位置和可执行权限。{0}")]
-    Start(std::io::Error),
-    #[error("与 Claude 进程通信失败。{0}")]
+    #[error("找不到可执行的 {0}，请检查安装位置、执行路径和文件权限。")]
+    Missing(&'static str),
+    #[error("无法启动 {0}。{1}")]
+    Start(&'static str, std::io::Error),
+    #[error("与智能体通信失败。{0}")]
     Io(#[from] std::io::Error),
-    #[error("Claude 执行失败。{0}")]
-    Claude(String),
+    #[error("{0} 执行失败。{1}")]
+    Agent(&'static str, &'static str),
     #[error("模型服务返回了错误，请检查模型配置和可用额度。")]
     Rejected,
     #[error("无法解析模型服务返回的流式数据，请检查接口格式。")]
@@ -67,8 +77,16 @@ pub async fn run(
         }
     };
     match provider {
-        Provider::Claude { command, model } => {
-            claude::stream(&command, &model, system_prompt, text, &cancel, &mut forward).await?;
+        Provider::Agent {
+            kind,
+            command,
+            model,
+            effort,
+        } => {
+            let process = kind
+                .prepare(command, model, effort, system_prompt.to_owned())
+                .await?;
+            process.stream(text, &cancel, &mut forward).await?;
         }
         Provider::OpenAi {
             base_url,
@@ -96,9 +114,11 @@ mod tests {
     async fn cancellation_before_start_never_launches_a_provider() {
         let cancel = CancellationToken::new();
         cancel.cancel();
-        let provider = Provider::Claude {
+        let provider = Provider::Agent {
+            kind: Agent::Claude,
             command: "/missing/claude".into(),
             model: String::new(),
+            effort: String::new(),
         };
         run(provider, "Explain", "hello", cancel, |_| panic!())
             .await

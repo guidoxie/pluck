@@ -1,16 +1,47 @@
-import type { ProviderConfig } from "../services/settings";
+import type { ModelCatalog } from "../hooks/useAgentModels";
+import type { AgentKind, ProviderConfig } from "../services/settings";
+import { AgentModelFields } from "./AgentModelFields";
 
 interface Props {
   values: ProviderConfig;
+  catalog?: ModelCatalog;
+  detectedPath?: string | null;
   keyStatus: "none" | "saved" | "different-address";
   apiKey: string | null | undefined;
   onKeyChange: (key: string | null | undefined) => void;
   onChange: (changes: Partial<ProviderConfig>) => void;
 }
 
-export function ProviderFields({ values, keyStatus, apiKey, onKeyChange, onChange }: Props) {
+export function AgentNotice({ agent }: { agent?: AgentKind }) {
+  return (
+    <p className="hint">
+      {agent === "codex" && (
+        <>
+          Codex 使用内置默认值和登录账户，跳过 <code>config.toml</code> 中的自定义服务地址等配置。
+          <br />
+        </>
+      )}
+      {agent
+        ? "请先在终端登录，模型可用性以试运行为准。"
+        : "检测仅查找本机命令。选择智能体后将启动它来读取模型列表。"}
+      <br />
+      选区和样例可能会发送至远端并产生费用。
+    </p>
+  );
+}
+
+export function ProviderFields({
+  values,
+  catalog,
+  detectedPath,
+  keyStatus,
+  apiKey,
+  onKeyChange,
+  onChange,
+}: Props) {
   const clearing = apiKey === null;
-  const cli = values.kind === "claude";
+  const agent = values.kind === "openai-compatible" ? null : values.kind;
+  const usesCommand = values.command.trim() === agent;
   return (
     <div className="grid min-w-0 gap-3.5">
       <label className="field">
@@ -22,17 +53,30 @@ export function ProviderFields({ values, keyStatus, apiKey, onKeyChange, onChang
           onChange={(event) => onChange({ name: event.currentTarget.value })}
         />
       </label>
-      {cli ? (
-        <label className="field">
-          执行路径
-          <input
-            spellCheck={false}
-            autoCapitalize="none"
-            value={values.command}
-            onChange={(event) => onChange({ command: event.currentTarget.value })}
-            placeholder="/opt/homebrew/bin/claude"
-          />
-        </label>
+      {agent ? (
+        <div className="grid min-w-0 gap-1">
+          <label className="field">
+            执行路径
+            <input
+              spellCheck={false}
+              autoCapitalize="none"
+              value={values.command}
+              onChange={(event) => onChange({ command: event.currentTarget.value })}
+              placeholder={`/opt/homebrew/bin/${agent}`}
+            />
+          </label>
+          <p className="hint pl-19">
+            {usesCommand && detectedPath ? (
+              <>
+                已检测到 <code className="select-text">{detectedPath}</code>
+              </>
+            ) : usesCommand && detectedPath === null ? (
+              <span className="text-warning">未检测到 {agent}，请填写可执行文件的绝对路径。</span>
+            ) : (
+              <>填写 {agent} 或可执行文件的绝对路径。</>
+            )}
+          </p>
+        </div>
       ) : (
         <label className="field">
           接口地址
@@ -46,24 +90,23 @@ export function ProviderFields({ values, keyStatus, apiKey, onKeyChange, onChang
           />
         </label>
       )}
-      <label className="field">
-        模型
-        <input
-          spellCheck={false}
-          autoCapitalize="none"
-          value={values.model}
-          onChange={(event) => onChange({ model: event.currentTarget.value })}
-          placeholder={cli ? "留空使用 Claude 默认模型" : "gpt-4o-mini"}
-        />
-      </label>
-      {cli ? (
-        <p className="hint">
-          请先在终端登录 Claude。执行路径可填写 claude 或可执行文件的绝对路径。
-          <br />
-          选区和样例会通过本机命令行发送给 Claude，可能产生费用。
-        </p>
+      {agent ? (
+        <>
+          <AgentModelFields values={values} catalog={catalog} onChange={onChange} />
+          <AgentNotice agent={agent} />
+        </>
       ) : (
         <>
+          <label className="field">
+            模型
+            <input
+              spellCheck={false}
+              autoCapitalize="none"
+              value={values.model}
+              onChange={(event) => onChange({ model: event.currentTarget.value })}
+              placeholder="gpt-4o-mini"
+            />
+          </label>
           <div className="flex items-center gap-3">
             <label className="field flex-1">
               接口密钥

@@ -1,10 +1,11 @@
 import { newId } from "../../services/desktop";
-import type {
-  Action,
-  KeyChanges,
-  ProviderConfig,
-  SavedSettings,
-  Settings,
+import {
+  type Action,
+  agentNames,
+  type KeyChanges,
+  type ProviderConfig,
+  type SavedSettings,
+  type Settings,
 } from "../../services/settings";
 
 export interface Draft {
@@ -36,16 +37,18 @@ export function newProvider(
   providers: ProviderConfig[],
 ): ProviderConfig {
   const names = new Set(providers.map((provider) => provider.name.trim()));
-  const base = kind === "claude" ? "Claude" : "OpenAI";
+  const api = kind === "openai-compatible";
+  const base = api ? "OpenAI" : agentNames[kind];
   let name = base;
   for (let count = 2; names.has(name); count++) name = `${base} ${count}`;
   return {
     id: newId(),
     name,
     kind,
-    command: kind === "claude" ? "claude" : "",
-    baseUrl: kind === "claude" ? "" : "https://api.openai.com/v1",
+    command: api ? "" : kind,
+    baseUrl: api ? "https://api.openai.com/v1" : "",
     model: "",
+    effort: "",
     hasApiKey: false,
   };
 }
@@ -91,6 +94,7 @@ export function prepareTrial(action: Action, draft: Draft, saved: Settings): Tri
     current.baseUrl !== provider.baseUrl ||
     current.kind !== provider.kind ||
     current.model !== provider.model ||
+    current.effort !== provider.effort ||
     draft.keys.has(provider.id)
   ) {
     return { kind: "blocked", message: "请先保存模型服务的更改。" };

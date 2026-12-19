@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod agent_tests;
 mod blacklist;
 mod keys;
 mod presets;
@@ -35,6 +37,8 @@ pub enum ConfigError {
 #[serde(rename_all = "kebab-case")]
 pub enum ProviderKind {
     Claude,
+    Codex,
+    Pi,
     #[serde(rename = "openai-compatible")]
     OpenAi,
 }
@@ -48,6 +52,8 @@ pub struct ProviderConfig {
     pub command: String,
     pub base_url: String,
     pub model: String,
+    #[serde(default)]
+    pub effort: String,
     pub has_api_key: bool,
 }
 
@@ -115,19 +121,26 @@ impl Settings {
         let provider = self.resolve(provider_id)?;
         provider.validate()?;
         let model = provider.model.clone();
-        Ok(match provider.kind {
-            ProviderKind::Claude => ai::Provider::Claude {
-                command: provider.command.clone(),
-                model,
-            },
-            ProviderKind::OpenAi => ai::Provider::OpenAi {
-                base_url: provider.base_url.clone(),
-                model,
-                api_key: provider
-                    .has_api_key
-                    .then(|| credentials::read(&provider.id, &provider.base_url))
-                    .transpose()?,
-            },
+        let kind = match provider.kind {
+            ProviderKind::Claude => ai::Agent::Claude,
+            ProviderKind::Codex => ai::Agent::Codex,
+            ProviderKind::Pi => ai::Agent::Pi,
+            ProviderKind::OpenAi => {
+                return Ok(ai::Provider::OpenAi {
+                    base_url: provider.base_url.clone(),
+                    model,
+                    api_key: provider
+                        .has_api_key
+                        .then(|| credentials::read(&provider.id, &provider.base_url))
+                        .transpose()?,
+                });
+            }
+        };
+        Ok(ai::Provider::Agent {
+            kind,
+            command: provider.command.clone(),
+            model,
+            effort: provider.effort.clone(),
         })
     }
 }
@@ -209,6 +222,7 @@ fn test_provider(id: &str) -> ProviderConfig {
         command: String::new(),
         base_url: "https://example.org/v1".into(),
         model: format!("model-{id}"),
+        effort: String::new(),
         has_api_key: false,
     }
 }

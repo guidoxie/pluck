@@ -141,6 +141,22 @@ fn invalid_binding_redirects_to_its_action_instead_of_the_global_default() {
 }
 
 #[test]
+fn model_lookups_cancel_independently_of_trials_and_ignore_late_cleanup() {
+    let streams = Streams::default();
+    let trial = streams.begin_trial("test").unwrap();
+    let first = streams.begin_models("first").unwrap();
+    let second = streams.begin_models("second").unwrap();
+    assert!(first.is_cancelled());
+    streams.cancel_models(Some("first"));
+    assert!(!second.is_cancelled());
+    streams.cancel_models(None);
+    assert!(second.is_cancelled());
+    assert!(!trial.is_cancelled());
+    streams.tasks.close();
+    assert!(streams.begin_models("late").is_err());
+}
+
+#[test]
 fn stopped_or_replaced_trial_cannot_start_late() {
     let streams = Streams::default();
     streams.begin_trial("a").unwrap();

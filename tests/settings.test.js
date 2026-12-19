@@ -29,6 +29,7 @@ const first = {
   baseUrl: "https://one.example/v1",
   command: "",
   model: "example",
+  effort: "",
   hasApiKey: true,
 };
 const second = { ...first, id: "second", name: "阅读" };

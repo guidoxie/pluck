@@ -1,5 +1,6 @@
 use crate::{
-    config::{self, SavedSettings, Settings},
+    agents::{self, AgentModel, DetectedAgent},
+    config::{self, ProviderKind, SavedSettings, Settings},
     macos::{accessibility, resize},
     shortcut::ShortcutStateInfo,
     windows::{self, Popup},
@@ -15,6 +16,58 @@ pub async fn get_settings(window: WebviewWindow) -> Result<SavedSettings, String
     config::load(window.app_handle().clone())
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn detect_agents(window: WebviewWindow) -> Result<[DetectedAgent; 3], String> {
+    super::require_window(&window, "settings")?;
+    tokio::task::spawn_blocking(agents::detect)
+        .await
+        .map_err(|_| "无法检测智能体，请重试。".to_owned())
+}
+
+#[tauri::command]
+pub async fn list_agent_models(
+    window: WebviewWindow,
+    request_id: String,
+    kind: ProviderKind,
+    command: String,
+) -> Result<Vec<AgentModel>, String> {
+    super::require_window(&window, "settings")?;
+    let streams = window.state::<crate::streams::Streams>();
+    let _task = streams.tasks.token();
+    let cancel = streams.begin_models(&request_id)?;
+    let result = async {
+        // Do not turn a path being typed in the editor into an executable command.
+        if command.starts_with('/') {
+            let saved = config::load(window.app_handle().clone())
+                .await
+                .map_err(|e| e.to_string())?;
+            if !saved
+                .settings
+                .providers
+                .iter()
+                .any(|p| p.kind == kind && p.command == command)
+            {
+                return Err("请先保存自定义执行路径。".into());
+            }
+        }
+        agents::list(kind, command, cancel)
+            .await
+            .map_err(str::to_owned)
+    }
+    .await;
+    streams.cancel_models(Some(&request_id));
+    result
+}
+
+#[tauri::command]
+pub fn cancel_agent_models(window: WebviewWindow, request_id: String) -> Result<(), String> {
+    super::require_window(&window, "settings")?;
+    window
+        .state::<crate::streams::Streams>()
+        .cancel_models(Some(&request_id));
+    Ok(())
 }
 
 #[tauri::command]

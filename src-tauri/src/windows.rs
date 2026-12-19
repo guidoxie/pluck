@@ -96,6 +96,7 @@ pub fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
                 Ok(())
             } else {
                 app.state::<Streams>().cancel_trial(None);
+                app.state::<Streams>().cancel_models(None);
                 window.hide()
             }
         }
