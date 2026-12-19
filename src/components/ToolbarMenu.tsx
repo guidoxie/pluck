@@ -24,7 +24,7 @@ function navigate(event: KeyboardEvent<HTMLDivElement>) {
 }
 
 const row =
-  "flex h-[38px] w-full items-center gap-2 rounded-[7px] px-2.5 text-left whitespace-nowrap hover:enabled:bg-track/60 focus-visible:bg-track/60";
+  "flex h-[38px] w-full items-center gap-2 rounded-[7px] px-2.5 text-left whitespace-nowrap";
 
 export function ToolbarMenu({
   ref,

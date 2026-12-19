@@ -1,11 +1,17 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { errorMessage } from "../services/desktop";
 import { hideToolbar, sizeToolbar } from "../services/toolbar";
+import { trackToolbarHover } from "./toolbarHover";
 
-export function useToolbarLayout(selectionId: string, onError: (message: string) => void) {
+export function useToolbarLayout(
+  selectionId: string,
+  onError: (message: string) => void,
+  setExpanded: (value: boolean) => void,
+) {
   const bar = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const pending = useRef(Promise.resolve());
 
   useLayoutEffect(() => {
     const strip = bar.current;
@@ -14,13 +20,39 @@ export function useToolbarLayout(selectionId: string, onError: (message: string)
     if (!strip || !button) return;
     let active = true;
     const rect = strip.getBoundingClientRect();
+    const buttons = Array.from(strip.querySelectorAll("button"));
+    const hover = trackToolbarHover(buttons, list);
+    const bounds = buttons.map((element) => {
+      const box = element.getBoundingClientRect();
+      return {
+        x: box.left - rect.left,
+        y: box.top - rect.top,
+        width: box.width,
+        height: box.height,
+      };
+    });
     const dimensions = list && {
       triggerX: Math.round(button.getBoundingClientRect().left - rect.left),
       width: Math.ceil(list.getBoundingClientRect().width),
       height: list.scrollHeight + list.offsetHeight - list.clientHeight,
     };
-    sizeToolbar(selectionId, Math.ceil(rect.width), Math.ceil(rect.height), dimensions)
-      .then(({ barX, barY, menuX, menuY, menuHeight }) => {
+    // A collapse may wait for the native drag to end. Never let that resize
+    // overtake a subsequent menu opening on the same selection.
+    pending.current = pending.current
+      .then(async () => {
+        if (!active) return;
+        const { barX, barY, menuX, menuY, menuHeight } = await sizeToolbar(
+          selectionId,
+          Math.ceil(rect.width),
+          Math.ceil(rect.height),
+          dimensions,
+          bounds,
+          (interaction) => {
+            if (!active) return;
+            hover.update(interaction);
+            if (interaction.kind === "drag") setExpanded(false);
+          },
+        );
         if (!active) return;
         // Both surfaces share a transparent native panel. These coordinates
         // preserve the strip's screen position when that panel grows up or left.
@@ -31,6 +63,7 @@ export function useToolbarLayout(selectionId: string, onError: (message: string)
           list.style.top = `${menuY}px`;
           list.style.maxHeight = `${menuHeight}px`;
           list.dataset.placed = "true";
+          hover.refreshMenu();
           if (button.matches(":focus-visible")) {
             list.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
           }
@@ -41,6 +74,7 @@ export function useToolbarLayout(selectionId: string, onError: (message: string)
       });
     return () => {
       active = false;
+      hover.dispose();
     };
   });
 

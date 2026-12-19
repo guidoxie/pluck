@@ -9,19 +9,32 @@ pub fn toolbar_ready(window: WebviewWindow, ready: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn size_toolbar(
+pub async fn size_toolbar(
     window: WebviewWindow,
     selection_id: String,
     width: u32,
     height: u32,
     menu: Option<panel::MenuSize>,
+    buttons: Vec<panel::ButtonBounds>,
+    interaction: tauri::ipc::Channel<panel::Interaction>,
 ) -> Result<panel::Offsets, String> {
     super::require_window(&window, "toolbar")?;
+    if menu.is_none() {
+        panel::wait_for_native_drag(window.app_handle()).await;
+    }
     dispatch2::run_on_main(|_| {
         if !window.state::<Streams>().pending(&selection_id) {
             return Err(crate::actions::STALE.to_owned());
         }
-        panel::show(window.app_handle(), &selection_id, width, height, menu)
+        let buttons = panel::Buttons::new(buttons, interaction);
+        panel::show(
+            window.app_handle(),
+            &selection_id,
+            width,
+            height,
+            menu,
+            buttons,
+        )
     })
 }
 

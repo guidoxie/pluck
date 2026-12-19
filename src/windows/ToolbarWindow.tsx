@@ -34,7 +34,7 @@ export function ActionBar({ offer }: { offer: Offer }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const { selectionId, actions } = offer;
-  const { bar, trigger, menu } = useToolbarLayout(selectionId, setError);
+  const { bar, trigger, menu } = useToolbarLayout(selectionId, setError, setExpanded);
 
   async function perform(operation: () => Promise<void>) {
     if (busy) return;
@@ -55,22 +55,26 @@ export function ActionBar({ offer }: { offer: Offer }) {
 
   return (
     <main className="relative h-full select-none text-sm">
-      <article ref={bar} className="toolbar-surface absolute top-3 left-3 w-max p-1">
+      <article ref={bar} className="toolbar-surface absolute top-3 left-3 w-max max-w-[640px] p-2">
         <div className="flex items-center">
-          {actions.slice(0, primaryCount).map((action) => (
-            <button
-              type="button"
-              key={action.id}
-              title={action.label}
-              disabled={busy}
-              className="flex h-8 max-w-26 items-center gap-1 rounded-[7px] px-2 font-medium hover:enabled:bg-track/60"
-              onClick={() => run(action)}
-            >
-              <ActionIcon action={action} />
-              <span className="min-w-0 truncate">{action.label}</span>
-            </button>
-          ))}
-          {actions.length > 0 && <div className="mr-2 ml-auto h-3 border-line border-r pl-1" />}
+          <div className="grid min-w-0 auto-cols-[minmax(0,auto)] grid-flow-col gap-2">
+            {actions.slice(0, primaryCount).map((action) => (
+              <button
+                type="button"
+                key={action.id}
+                title={action.label}
+                disabled={busy}
+                className="toolbar-action flex min-w-0 items-center gap-1 px-1 font-medium"
+                onClick={() => run(action)}
+              >
+                <ActionIcon action={action} />
+                <span className="min-w-0 truncate">{action.label}</span>
+              </button>
+            ))}
+          </div>
+          {actions.length > 0 && (
+            <div className="mr-2 ml-auto h-3 shrink-0 border-line border-r pl-2" />
+          )}
           <button
             ref={trigger}
             type="button"
@@ -80,7 +84,7 @@ export function ActionBar({ offer }: { offer: Offer }) {
             aria-haspopup="menu"
             aria-controls={expanded ? "toolbar-menu" : undefined}
             disabled={busy}
-            className="mr-1 grid size-6 place-items-center rounded-[6px] only:mx-auto hover:bg-track/60 aria-expanded:bg-track/60"
+            className="toolbar-action grid w-6 shrink-0 place-items-center"
             onClick={() => setExpanded(!expanded)}
           >
             {busy ? (

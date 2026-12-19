@@ -4,6 +4,7 @@ import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ToolbarMenu } from "../src/components/ToolbarMenu";
+import { trackToolbarHover } from "../src/hooks/toolbarHover";
 import { onWindowError } from "../src/services/settings";
 import {
   disableSourceApp,
@@ -176,6 +177,7 @@ test("the strip shows four configured actions and the menu without a copy button
   expect(html).not.toContain("JSON 格式化");
   expect(html).not.toContain("复制");
   expect(html.match(/<button /g)).toHaveLength(5);
+  expect(html).not.toContain('title="拖动浮条"');
   expect(html).toContain('aria-expanded="false"');
   expect(html).toContain('aria-haspopup="menu"');
   expect(render([])).toContain('aria-label="更多动作"');
@@ -209,17 +211,80 @@ test("disabling an app only references the captured selection", async () => {
   expect(parseOffer({ ...offer, sourceApp: null })).toBeNull();
 });
 
+test("menu hover leaves the trigger, follows scrolling, and clears in gaps", () => {
+  const highlighted = new Set();
+  const button = () => ({
+    setAttribute() {
+      highlighted.add(this);
+    },
+    removeAttribute() {
+      highlighted.delete(this);
+    },
+  });
+  const trigger = button();
+  const first = button();
+  const second = button();
+  let row = first;
+  const menu = Object.assign(new EventTarget(), {
+    getBoundingClientRect: () => ({ left: 22, top: 12 }),
+    contains: (element) => element === first || element === second,
+    ownerDocument: {
+      elementFromPoint(x, y) {
+        expect([x, y]).toEqual([42, 33]);
+        return { closest: () => row };
+      },
+    },
+  });
+  const hover = trackToolbarHover([trigger], menu);
+  hover.update({ kind: "hover", index: 0 });
+  expect([...highlighted]).toEqual([trigger]);
+  hover.update({ kind: "menuHover", x: 20, y: 21 });
+  expect([...highlighted]).toEqual([first]);
+  row = second;
+  menu.dispatchEvent(new Event("scroll"));
+  expect([...highlighted]).toEqual([second]);
+  row = null;
+  menu.dispatchEvent(new Event("scroll"));
+  expect(highlighted.size).toBe(0);
+  row = first;
+  hover.refreshMenu();
+  hover.update({ kind: "hover", index: null });
+  menu.dispatchEvent(new Event("scroll"));
+  expect(highlighted.size).toBe(0);
+  hover.update({ kind: "menuHover", x: 20, y: 21 });
+  hover.dispose();
+  menu.dispatchEvent(new Event("scroll"));
+  expect(highlighted.size).toBe(0);
+});
+
 test("panel sizing sends both surfaces and validates offsets", async () => {
+  const buttons = [
+    { x: 9, y: 9, width: 56.25, height: 24 },
+    { x: 334, y: 9, width: 24, height: 24 },
+  ];
+  const received = [];
+  const receive = (message) => received.push(message);
   const menu = { triggerX: 334, width: 138, height: 171 };
   const layout = { barX: 12, barY: 12, menuX: 346, menuY: 47, menuHeight: 171 };
   mockIPC((cmd, args) => {
     expect(cmd).toBe("size_toolbar");
-    expect(args).toEqual({ selectionId: "55", width: 370, height: 42, menu });
+    const { interaction, ...dimensions } = args;
+    expect(dimensions).toEqual({ selectionId: "55", width: 370, height: 42, menu, buttons });
+    for (const index of [1, -1, 2, 0.5, "1", null]) interaction.onmessage({ kind: "hover", index });
+    for (const y of [10.5, -1, "2", Number.NaN])
+      interaction.onmessage({ kind: "menuHover", x: 5, y });
+    interaction.onmessage({ kind: "drag" });
     return layout;
   });
-  expect(await sizeToolbar("55", 370, 42, menu)).toEqual(layout);
+  expect(await sizeToolbar("55", 370, 42, menu, buttons, receive)).toEqual(layout);
+  expect(received).toEqual([
+    { kind: "hover", index: 1 },
+    { kind: "hover", index: null },
+    { kind: "menuHover", x: 5, y: 10.5 },
+    { kind: "drag" },
+  ]);
   for (const value of [null, { ...layout, barX: -1 }, { ...layout, menuHeight: Number.NaN }]) {
     mockIPC(() => value);
-    await expect(sizeToolbar("55", 370, 42, null)).rejects.toThrow();
+    await expect(sizeToolbar("55", 370, 42, null, buttons, receive)).rejects.toThrow();
   }
 });

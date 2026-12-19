@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { errorMessage, isRecord } from "./desktop";
@@ -29,13 +29,52 @@ interface MenuSize {
   height: number;
 }
 
+interface ButtonBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type ToolbarInteraction =
+  | { kind: "hover"; index: number | null }
+  | { kind: "menuHover"; x: number; y: number }
+  | { kind: "drag" };
+
 export async function sizeToolbar(
   selectionId: string,
   width: number,
   height: number,
   menu: MenuSize | null,
+  buttons: ButtonBounds[],
+  receive: (interaction: ToolbarInteraction) => void,
 ) {
-  const payload = await invoke<unknown>("size_toolbar", { selectionId, width, height, menu });
+  const interaction = new Channel<unknown>((message) => {
+    if (!isRecord(message)) return;
+    if (message.kind === "drag") receive({ kind: "drag" });
+    if (message.kind === "menuHover" && menu && isOffset(message.x) && isOffset(message.y)) {
+      receive({ kind: "menuHover", x: message.x, y: message.y });
+    }
+    const index = message.index;
+    if (
+      message.kind === "hover" &&
+      (index === null ||
+        (typeof index === "number" &&
+          Number.isInteger(index) &&
+          index >= 0 &&
+          index < buttons.length))
+    ) {
+      receive({ kind: "hover", index });
+    }
+  });
+  const payload = await invoke<unknown>("size_toolbar", {
+    selectionId,
+    width,
+    height,
+    menu,
+    buttons,
+    interaction,
+  });
   if (isRecord(payload)) {
     const { barX, barY, menuX, menuY, menuHeight } = payload;
     if (

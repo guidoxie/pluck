@@ -37,7 +37,7 @@ core-graphics = { version = "0.25", features = ["elcapitan"] }
 dispatch2 = "0.3"
 block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace", "NSRunningApplication", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSWindow", "libc", "NSPanel", "NSColor", "NSView", "NSGraphics", "NSScreen", "NSEvent", "block2"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace", "NSRunningApplication", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSWindow", "libc", "NSPanel", "NSColor", "NSView", "NSGraphics", "NSScreen", "NSEvent", "NSTrackingArea", "block2"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSData", "NSEnumerator"] }
 security-framework = "3"
 

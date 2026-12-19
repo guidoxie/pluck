@@ -225,6 +225,18 @@ kbd {
   }
 }
 
+.toolbar-action {
+  @apply h-6 rounded-md;
+}
+
+.toolbar-surface button {
+  @apply transition-none;
+}
+
+.toolbar-surface button:enabled[data-hovered] {
+  @apply bg-black/5 dark:bg-white/10;
+}
+
 .toolbar-surface {
   @apply rounded-[11px] border border-ink/6 bg-paper text-ink;
   box-shadow:
