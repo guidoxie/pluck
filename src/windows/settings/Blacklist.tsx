@@ -28,7 +28,7 @@ export function Blacklist({ values, onChange }: Props) {
             )}
           </h2>
           <p className="hint">
-            在这些应用中按 Option+D 时，Pluck 不会读取选区、模拟复制或显示浮条。
+            在这些应用中按划词快捷键时，Pluck 不会读取选区、模拟复制或显示浮条。
             {entries.length > 0 && "可在划词浮条的「…」菜单中选择「在此应用中禁用」。"}
           </p>
         </div>

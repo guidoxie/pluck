@@ -94,8 +94,20 @@ test("provider-specific effort values survive saving without persisting model ca
     ["claude", "max"],
     ["codex", "ultra"],
   ].map(([kind, effort]) => ({ ...newProvider(kind, []), effort }));
-  const saved = { providers, presets: [], actions: [], blacklist: [], defaultProviderId: null };
-  mockIPC((name, args) => (name === "get_settings" ? saved : { ...args.settings, presets: [] }));
+  const saved = {
+    shortcut: "Option+D",
+    shortcutActive: true,
+    providers,
+    presets: [],
+    actions: [],
+    blacklist: [],
+    defaultProviderId: null,
+  };
+  mockIPC((name, args) =>
+    name === "get_settings"
+      ? saved
+      : { ...args.settings, shortcut: saved.shortcut, shortcutActive: true, presets: [] },
+  );
   const current = await getSettings();
   expect(await saveSettings(current, new Map(), [])).toEqual(saved);
 });

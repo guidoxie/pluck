@@ -17,6 +17,7 @@ const TRANSLATE_PROMPT: &str = r#"你是简体中文翻译和英汉词典助手�
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            shortcut: crate::shortcut::default_shortcut(),
             providers: Vec::new(),
             default_provider_id: None,
             actions: actions(),

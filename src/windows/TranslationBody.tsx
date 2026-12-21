@@ -137,7 +137,9 @@ export function TranslationBody({
     return (
       <div className="m-auto flex flex-col items-center gap-3 p-6 text-center text-muted">
         <TextCursorInput size={26} />
-        <p role="status">{stage.status === "idle" ? "选中文字后按 ⌥D 选择动作" : stage.message}</p>
+        <p role="status">
+          {stage.status === "idle" ? "选中文字后按划词快捷键选择动作" : stage.message}
+        </p>
         {stage.status === "selection-error" && (
           <button
             type="button"

@@ -33,6 +33,7 @@ fn offer(id: &str) -> Offer {
             bundle_id: Some("com.example.Test".into()),
         },
         settings: Settings {
+            shortcut: crate::shortcut::default_shortcut(),
             providers: vec![],
             actions,
             default_provider_id: None,

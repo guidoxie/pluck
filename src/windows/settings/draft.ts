@@ -112,6 +112,13 @@ export interface EditorState {
   draft: Draft;
 }
 
+// Keep a clean draft referentially equal to saved. Pending edits and API keys
+// belong to the other tabs and must survive an immediate shortcut change.
+export function mergeShortcut({ saved, draft }: EditorState, shortcut: string): EditorState {
+  const next = { ...saved, shortcut, shortcutActive: true };
+  return { saved: next, draft: draft.values === saved ? { ...draft, values: next } : draft };
+}
+
 export function bundleIdKey(id: string): string {
   return id.trim().toLowerCase();
 }

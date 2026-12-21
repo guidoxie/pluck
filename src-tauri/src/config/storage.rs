@@ -39,6 +39,17 @@ impl SettingsFile {
         }
     }
 
+    pub(super) fn replace_shortcut(&mut self, shortcut: &str) -> Result<(), ConfigError> {
+        let mut next = match self.raw() {
+            Some(value) => value.clone(),
+            None => serde_json::to_value(Settings::default()).map_err(|_| ConfigError::Store)?,
+        };
+        next.as_object_mut()
+            .ok_or(ConfigError::Store)?
+            .insert("shortcut".into(), Value::from(shortcut));
+        self.replace(next)
+    }
+
     // Use a private temporary file in the same directory. Only publish the
     // new cache after the atomic replacement succeeds, so the caller can
     // roll back Keychain changes without a partially written settings file.
@@ -62,6 +73,39 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn legacy_settings_use_option_d_until_a_replacement_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = SettingsFile::open(dir.path().into()).unwrap();
+        let mut legacy = json!(Settings::default());
+        legacy.as_object_mut().unwrap().remove("shortcut");
+        legacy["unknownField"] = json!("preserve me");
+        legacy["blacklist"] = json!(["org.example.App"]);
+        file.replace(legacy.clone()).unwrap();
+        let mut saved = file.settings().unwrap();
+        assert_eq!(saved.shortcut, "Option+D");
+        saved.shortcut = "Control+Shift+J".into();
+        file.replace_shortcut(&saved.shortcut).unwrap();
+        legacy["shortcut"] = json!(saved.shortcut);
+        assert_eq!(file.raw(), Some(&legacy));
+        let reopened = SettingsFile::open(dir.path().into()).unwrap();
+        assert_eq!(reopened.settings().unwrap(), saved);
+    }
+
+    #[test]
+    fn shortcut_can_be_the_first_setting_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = SettingsFile::open(dir.path().into()).unwrap();
+        file.replace_shortcut("Option+J").unwrap();
+        assert_eq!(
+            file.settings().unwrap(),
+            Settings {
+                shortcut: "Option+J".into(),
+                ..Settings::default()
+            }
+        );
+    }
 
     #[test]
     fn older_services_without_effort_keep_their_ids_and_action_bindings() {

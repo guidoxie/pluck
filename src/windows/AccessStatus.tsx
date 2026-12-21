@@ -1,11 +1,11 @@
 import { ArrowUpRight, CircleAlert, CircleCheck, CirclePersonArmsSpread } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage, openAccessibility } from "../services/desktop";
-import { getStatus } from "../services/settings";
+import { checkAccessibility } from "../services/system";
 
 type Status =
   | { state: "checking" | "opening" }
-  | { state: "ready"; trusted: boolean; shortcutError: string | null }
+  | { state: "ready"; trusted: boolean }
   | { state: "error"; message: string };
 
 export function AccessStatus() {
@@ -14,8 +14,8 @@ export function AccessStatus() {
   const refresh = useCallback(async () => {
     const id = ++revision.current;
     try {
-      const result = await getStatus();
-      if (id === revision.current) setStatus({ state: "ready", ...result });
+      const trusted = await checkAccessibility();
+      if (id === revision.current) setStatus({ state: "ready", trusted });
     } catch (error) {
       if (id === revision.current) setStatus({ state: "error", message: errorMessage(error) });
     }
@@ -65,13 +65,13 @@ export function AccessStatus() {
       ) : (
         <span className="hint">{status.state === "opening" ? "打开中…" : "检查权限中…"}</span>
       )}
-      {((status.state === "ready" && status.shortcutError) || status.state === "error") && (
+      {status.state === "error" && (
         <p
           role="alert"
           className="mt-1 flex max-h-16 items-start gap-1.5 overflow-auto text-warning"
         >
           <CircleAlert size={15} className="shrink-0" />
-          {status.state === "error" ? status.message : status.shortcutError}
+          {status.message}
         </p>
       )}
     </div>

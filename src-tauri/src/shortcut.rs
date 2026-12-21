@@ -1,50 +1,56 @@
 use crate::{actions::Offer, config, macos::selection, streams::Streams, windows};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::Shortcut;
 
-const RETRY: &str = "请回到原应用重新选中文字，按 Option+D 重试。";
+mod binding;
+pub use binding::{apply, default_shortcut};
+
+const RETRY: &str = "请回到原应用重新选中文字，按划词快捷键重试。";
 
 #[derive(Default)]
 pub struct ShortcutStateInfo {
-    pub error: Option<String>,
+    active: AtomicU32,
     revision: AtomicU64,
     // Simulated Cmd+C and explicit result copies share the system pasteboard.
     pub clipboard: tokio::sync::Mutex<()>,
 }
 
 impl ShortcutStateInfo {
+    fn accepts(&self, key: Shortcut) -> bool {
+        self.active.load(Ordering::SeqCst) == key.id()
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.active.load(Ordering::SeqCst) != 0
+    }
+
     pub fn advance(&self) {
         self.revision.fetch_add(1, Ordering::SeqCst);
     }
 }
 
 pub fn register(app: &AppHandle) {
-    let shortcut = Shortcut::new(Some(Modifiers::ALT), Code::KeyD);
-    let result = app
-        .global_shortcut()
-        .on_shortcut(shortcut, |app, _, event| {
-            if event.state() == ShortcutState::Released {
-                trigger(app);
-            }
-        });
-    let error = result
-        .err()
-        .map(|_| "无法注册 Option+D，请检查快捷键冲突并重新启动 Pluck。".to_owned());
-    let failed = error.is_some();
-    app.manage(ShortcutStateInfo {
-        error,
-        ..Default::default()
-    });
-    if failed && let Err(error) = windows::settings(app) {
+    app.manage(ShortcutStateInfo::default());
+    let result = tauri::async_runtime::block_on(config::load(app.clone()))
+        .and_then(|saved| apply(app, None, &saved.settings.shortcut, || Ok(())));
+    if result.is_err()
+        && let Err(error) = windows::settings(app)
+    {
         eprintln!("Failed to open settings: {error}");
     }
 }
 
 fn trigger(app: &AppHandle) {
     let streams = app.state::<Streams>();
-    if streams.tasks.is_closed() {
+    // macOS consumes the currently registered combination before the recorder
+    // sees it. Never clear a pinned result or try to read our own settings.
+    if streams.tasks.is_closed()
+        || app
+            .get_webview_window("settings")
+            .is_some_and(|window| window.is_focused().unwrap_or(false))
+    {
         return;
     }
     let (source, revision) = dispatch2::run_on_main(|_| {

@@ -80,6 +80,8 @@ pub struct Action {
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
+    #[serde(default = "crate::shortcut::default_shortcut")]
+    pub shortcut: String,
     pub providers: Vec<ProviderConfig>,
     pub default_provider_id: Option<String>,
     pub actions: Vec<Action>,
@@ -193,6 +195,19 @@ pub async fn provider(
     .await
 }
 
+pub async fn set_shortcut(app: AppHandle, shortcut: String) -> Result<(), ConfigError> {
+    access(app.clone(), move |store, current| {
+        crate::shortcut::apply(&app, Some(&current.shortcut), &shortcut, || {
+            if shortcut == current.shortcut {
+                // Retrying a failed startup registration needs no disk write.
+                return Ok(());
+            }
+            store.replace_shortcut(&shortcut)
+        })
+    })
+    .await
+}
+
 pub type ApiKeys = HashMap<String, Option<String>>;
 
 pub async fn save(
@@ -203,6 +218,8 @@ pub async fn save(
     on_saved: impl FnOnce() + Send + 'static,
 ) -> Result<SavedSettings, ConfigError> {
     access(app, move |store, previous| {
+        // A draft opened before a shortcut change must not undo it.
+        input.shortcut.clone_from(&previous.shortcut);
         blacklist::retain_additions(&mut input.blacklist, &known_blacklist, &previous.blacklist);
         input.normalize()?;
         let changes = keys::prepare(&previous, &mut input, api_keys)?;

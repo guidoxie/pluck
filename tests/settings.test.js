@@ -20,6 +20,7 @@ import {
   dedupeBlacklist,
   editProvider,
   mergeDisabledApp,
+  mergeShortcut,
   moveAction,
   newAction,
   newProvider,
@@ -42,6 +43,8 @@ const cli = { ...newProvider("claude", []), id: "cli" };
 const ai = { ...newAction("ai"), id: "translate", label: "翻译", systemPrompt: "翻译原文" };
 const tool = { ...newAction("tool"), id: "json", label: "JSON 格式化" };
 const saved = {
+  shortcut: "Option+D",
+  shortcutActive: true,
   providers: [first, second, cli],
   actions: [ai, tool],
   presets: [ai, tool],
@@ -66,6 +69,8 @@ test("settings reject malformed providers, actions and legacy payloads", async (
     { ...saved, providers: [{ ...first, hasApiKey: "yes" }] },
     { ...saved, actions: [{ ...tool, kind: "shell" }] },
     { ...saved, presets: [{ ...ai, providerId: false }] },
+    { ...saved, shortcutActive: "yes" },
+    { ...saved, shortcut: 123 },
     { ...saved, blacklist: [123] },
     { ...saved, defaultProviderId: undefined },
   ]) {
@@ -92,7 +97,7 @@ test("save sends only explicit key updates for existing API providers and strips
   expect(
     await saveSettings({ ...saved, blacklist: [...saved.blacklist, " "] }, keys, saved.blacklist),
   ).toEqual(saved);
-  const { presets, ...settings } = saved;
+  const { presets, shortcut, shortcutActive, ...settings } = saved;
   expect(submitted).toEqual({
     settings,
     knownBlacklist: saved.blacklist,
@@ -101,6 +106,29 @@ test("save sends only explicit key updates for existing API providers and strips
   await saveSettings(saved, new Map(), saved.blacklist);
   expect(submitted.apiKeys).toEqual({});
   await expect(saveSettings(saved, new Map([["first", "  "]]), saved.blacklist)).rejects.toThrow();
+});
+
+test("immediate shortcuts preserve dirty edits and never become part of a bulk save", async () => {
+  const value = "Control+Shift+G";
+  const clean = mergeShortcut({ saved, draft }, value);
+  expect(clean.draft.values).toBe(clean.saved);
+  expect(clean.saved.shortcut).toBe(value);
+  const pending = editProvider(draft, "first", { name: "Draft" });
+  pending.keys.set("first", "pending");
+  const updated = mergeShortcut({ saved, draft: pending }, value);
+  expect(updated.draft).toBe(pending);
+  expect(updated.saved.providers[0].name).toBe(first.name);
+  expect(updated.saved.shortcut).toBe(value);
+  mockIPC((name, args) => {
+    expect(name).toBe("save_settings");
+    expect(args.settings).not.toHaveProperty("shortcut");
+    expect(args.settings).not.toHaveProperty("shortcutActive");
+    expect(args.settings.providers[0].name).toBe("Draft");
+    expect(args.apiKeys.first).toBe("pending");
+    return { ...updated.saved, ...args.settings };
+  });
+  const result = await saveSettings(updated.draft.values, updated.draft.keys, saved.blacklist);
+  expect(result.shortcut).toBe(value);
 });
 
 test("changing an address discards only its pending key and deletion keeps bindings invalid", () => {

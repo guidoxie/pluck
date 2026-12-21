@@ -111,6 +111,8 @@ test("legacy Claude bindings survive adding agents, and agent settings never sen
   const old = { ...newProvider("claude", []), name: "旧服务", command: "/custom/claude" };
   const action = { ...newAction("ai"), label: "总结", systemPrompt: "总结", providerId: old.id };
   const saved = {
+    shortcut: "Option+D",
+    shortcutActive: true,
     providers: [{ ...old, effort: undefined }],
     defaultProviderId: old.id,
     actions: [action],
@@ -126,7 +128,7 @@ test("legacy Claude bindings survive adding agents, and agent settings never sen
   mockIPC((name, args) => {
     expect(name).toBe("save_settings");
     expect(args.apiKeys).toEqual({});
-    return { ...args.settings, presets: [] };
+    return { ...args.settings, shortcut: saved.shortcut, shortcutActive: true, presets: [] };
   });
   expect(await saveSettings(next, new Map([[pi.id, "ignored"]]), [])).toEqual(next);
   const draft = { values: next, keys: new Map() };

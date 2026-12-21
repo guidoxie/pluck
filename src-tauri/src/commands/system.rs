@@ -4,7 +4,7 @@ use crate::{
     macos::{
         accessibility,
         apps::{self, AppInfo},
-        resize,
+        autostart, resize,
     },
     shortcut::ShortcutStateInfo,
     windows::{self, Popup},
@@ -14,12 +14,24 @@ use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsResponse {
+    #[serde(flatten)]
+    saved: SavedSettings,
+    shortcut_active: bool,
+}
+
 #[tauri::command]
-pub async fn get_settings(window: WebviewWindow) -> Result<SavedSettings, String> {
+pub async fn get_settings(window: WebviewWindow) -> Result<SettingsResponse, String> {
     super::require_window(&window, "settings")?;
-    config::load(window.app_handle().clone())
+    let saved = config::load(window.app_handle().clone())
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    Ok(SettingsResponse {
+        saved,
+        shortcut_active: window.state::<ShortcutStateInfo>().is_active(),
+    })
 }
 
 #[tauri::command]
@@ -91,7 +103,7 @@ pub async fn save_settings(
     settings: Settings,
     api_keys: config::ApiKeys,
     known_blacklist: Vec<String>,
-) -> Result<SavedSettings, String> {
+) -> Result<SettingsResponse, String> {
     super::require_window(&window, "settings")?;
     let app = window.app_handle().clone();
     let saved = config::save(
@@ -108,22 +120,35 @@ pub async fn save_settings(
     .await
     .map_err(|e| e.to_string())?;
     windows::invalidate(window.app_handle());
-    Ok(saved)
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Status {
-    trusted: bool,
-    shortcut_error: Option<String>,
+    Ok(SettingsResponse {
+        saved,
+        shortcut_active: window.state::<ShortcutStateInfo>().is_active(),
+    })
 }
 
 #[tauri::command]
-pub fn get_status(shortcut: State<'_, ShortcutStateInfo>) -> Status {
-    Status {
-        trusted: accessibility::is_trusted(),
-        shortcut_error: shortcut.error.clone(),
-    }
+pub async fn set_shortcut(window: WebviewWindow, shortcut: String) -> Result<(), String> {
+    super::require_window(&window, "settings")?;
+    config::set_shortcut(window.app_handle().clone(), shortcut)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn get_status() -> bool {
+    accessibility::is_trusted()
+}
+
+#[tauri::command]
+pub async fn login_item(
+    window: WebviewWindow,
+    enabled: Option<bool>,
+) -> Result<autostart::LoginItem, String> {
+    super::require_window(&window, "settings")?;
+    tokio::task::spawn_blocking(move || autostart::login_item(enabled))
+        .await
+        .map_err(|_| "无法访问系统登录项。")?
+        .map_err(str::to_owned)
 }
 
 #[tauri::command]

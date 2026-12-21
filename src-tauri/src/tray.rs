@@ -1,6 +1,6 @@
 use crate::{commands::system, macos::accessibility};
 use tauri::{
-    AppHandle,
+    AppHandle, Emitter,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
 };
@@ -13,7 +13,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&settings, &access, &separator, &quit])?;
     TrayIconBuilder::with_id("pluck")
         .icon_templated(tauri::include_image!("icons/tray.png"))
-        .tooltip("Pluck · ⌥D 显示划词浮条")
+        .tooltip("Pluck")
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "settings" => {
@@ -25,7 +25,10 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
                     let result = if accessibility::is_trusted() {
-                        system::open_settings(app)
+                        system::open_settings(app.clone()).and_then(|_| {
+                            app.emit_to("settings", "pluck:show-general", ())
+                                .map_err(|e| e.to_string())
+                        })
                     } else {
                         system::open_accessibility(app).await
                     };

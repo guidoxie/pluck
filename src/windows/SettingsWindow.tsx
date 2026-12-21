@@ -1,4 +1,4 @@
-import { Check, LoaderCircle, Option } from "lucide-react";
+import { Check, LoaderCircle } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import pluckIcon from "../assets/pluck.svg";
 import { ControlIcon } from "../components/ActionIcon";
@@ -7,15 +7,18 @@ import {
   getSettings,
   onAppDisabled,
   onProviderNeeded,
+  onShowGeneral,
   onWindowError,
   type SavedSettings,
   saveSettings,
 } from "../services/settings";
-import { AccessStatus } from "./AccessStatus";
+import { setShortcut } from "../services/system";
 import { Actions } from "./settings/Actions";
 import { Blacklist } from "./settings/Blacklist";
-import { type Draft, type EditorState, mergeDisabledApp } from "./settings/draft";
+import { type Draft, type EditorState, mergeDisabledApp, mergeShortcut } from "./settings/draft";
+import { General } from "./settings/General";
 import { Providers } from "./settings/Providers";
+import { KeyCaps } from "./settings/ShortcutRecorder";
 
 type SettingsState =
   | { state: "loading" }
@@ -26,6 +29,7 @@ const tabs = [
   { id: "actions", label: "动作", icon: "actions" },
   { id: "providers", label: "模型服务", icon: "providers" },
   { id: "blacklist", label: "应用黑名单", icon: "disable" },
+  { id: "general", label: "通用", icon: "settings" },
 ] as const;
 
 type Tab = (typeof tabs)[number]["id"];
@@ -41,7 +45,10 @@ export function SettingsWindow() {
     setConfig({ state: "loading" });
     try {
       const settings = await getSettings();
-      if (id === revision.current) setConfig({ state: "loaded", settings });
+      if (id === revision.current) {
+        setConfig({ state: "loaded", settings });
+        if (!settings.shortcutActive) setTab("general");
+      }
     } catch (error) {
       if (id === revision.current) setConfig({ state: "error", message: errorMessage(error) });
     }
@@ -49,6 +56,10 @@ export function SettingsWindow() {
 
   useEffect(() => {
     void load();
+    const releaseGeneral = onShowGeneral(() => {
+      setNotice("");
+      setTab("general");
+    }, setNotice);
     const releaseError = onWindowError(setNotice);
     const release = onProviderNeeded((id) => {
       if (id) {
@@ -63,6 +74,7 @@ export function SettingsWindow() {
     return () => {
       revision.current++;
       releaseError();
+      releaseGeneral();
       release();
     };
   }, [load]);
@@ -91,9 +103,6 @@ export function SettingsWindow() {
             </button>
           ))}
         </nav>
-        <div className="justify-self-end">
-          <AccessStatus />
-        </div>
       </header>
       {notice && (
         <p role="status" className="mx-4 mb-3 rounded-lg bg-accent/10 px-3 py-2 text-accent">
@@ -146,6 +155,8 @@ function SettingsEditor({ initial, actionId, selectAction, tab, onSaved }: Edito
   const [providerId, selectProvider] = useState("");
   const saving = status.state === "saving";
   const changed = draft.values !== saved || draft.keys.size > 0;
+  const [binding, setBinding] = useState<SaveStatus>({ state: "idle" });
+  const canSave = changed && binding.state !== "saving";
 
   useEffect(
     () =>
@@ -161,8 +172,20 @@ function SettingsEditor({ initial, actionId, selectAction, tab, onSaved }: Edito
     setStatus({ state: "idle" });
   }
 
+  async function changeShortcut(shortcut: string) {
+    if (saving || binding.state === "saving") return;
+    setBinding({ state: "saving" });
+    try {
+      await setShortcut(shortcut);
+      setEditor((state) => mergeShortcut(state, shortcut));
+      setBinding({ state: "saved" });
+    } catch (error) {
+      setBinding({ state: "error", message: errorMessage(error) });
+    }
+  }
+
   async function submit() {
-    if (saving || !changed) return;
+    if (saving || !canSave) return;
     setStatus({ state: "saving" });
     try {
       const result = await saveSettings(draft.values, draft.keys, saved.blacklist);
@@ -172,6 +195,19 @@ function SettingsEditor({ initial, actionId, selectAction, tab, onSaved }: Edito
     } catch (error) {
       setStatus({ state: "error", message: errorMessage(error) });
     }
+  }
+
+  if (tab === "general") {
+    return (
+      <fieldset disabled={saving} className="flex min-h-0 min-w-0 flex-1 px-4 pb-4">
+        <General
+          shortcut={saved.shortcut}
+          active={saved.shortcutActive}
+          binding={binding}
+          onChange={changeShortcut}
+        />
+      </fieldset>
+    );
   }
 
   return (
@@ -208,13 +244,11 @@ function SettingsEditor({ initial, actionId, selectAction, tab, onSaved }: Edito
             <p className="flex items-center gap-1.5 text-accent">
               <Check size={15} /> 设置已保存
             </p>
+          ) : !saved.shortcutActive ? (
+            <p className="text-warning">快捷键未生效，请在「通用」中更换或重试。</p>
           ) : (
             <p className="flex items-center gap-1.5 text-muted">
-              选中文字后按{" "}
-              <kbd>
-                <Option size={13} /> Option
-              </kbd>
-              <kbd>D</kbd> 调出划词浮条
+              选中文字后按 <KeyCaps value={saved.shortcut} /> 调出划词浮条
             </p>
           )}
         </div>
@@ -231,7 +265,7 @@ function SettingsEditor({ initial, actionId, selectAction, tab, onSaved }: Edito
           )}
           <button
             type="button"
-            disabled={saving || !changed}
+            disabled={saving || !canSave}
             onClick={submit}
             className="button primary-button min-w-23"
           >

@@ -43,7 +43,7 @@ pub enum SelectionError {
     FocusChanged,
     #[error("剪贴板中有无法读取的格式，原内容已保留。请先保存需要的内容，再复制一段纯文本后重试。")]
     Backup,
-    #[error("暂时无法读取剪贴板。请检查 Pluck 的粘贴权限，回到原应用重新选中后按 ⌥D。")]
+    #[error("暂时无法读取剪贴板。请检查 Pluck 的粘贴权限，回到原应用重新选中后按划词快捷键。")]
     ClipboardUnavailable,
     #[error("剪贴板含受保护的内容，已保留原内容。请等敏感内容清除后再试。")]
     ClipboardProtected,

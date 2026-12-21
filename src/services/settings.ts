@@ -117,6 +117,8 @@ export interface Settings {
 }
 
 export interface SavedSettings extends Settings {
+  shortcut: string;
+  shortcutActive: boolean;
   presets: Action[];
 }
 
@@ -163,6 +165,8 @@ function parseAction(value: unknown): Action {
 function parseSettings(value: unknown): SavedSettings {
   if (
     isRecord(value) &&
+    typeof value.shortcut === "string" &&
+    typeof value.shortcutActive === "boolean" &&
     Array.isArray(value.providers) &&
     (value.defaultProviderId === null || typeof value.defaultProviderId === "string") &&
     Array.isArray(value.actions) &&
@@ -171,6 +175,8 @@ function parseSettings(value: unknown): SavedSettings {
     value.blacklist.every((item: unknown) => typeof item === "string")
   ) {
     return {
+      shortcut: value.shortcut,
+      shortcutActive: value.shortcutActive,
       providers: value.providers.map(parseProvider),
       defaultProviderId: value.defaultProviderId,
       actions: value.actions.map(parseAction),
@@ -250,6 +256,10 @@ export async function testAction(requestId: string, action: Action, text: string
 export const cancelTestAction = (requestId: string) =>
   invoke<void>("cancel_test_action", { requestId });
 
+export function onShowGeneral(show: () => void, onError: (message: string) => void) {
+  return listenSettings("pluck:show-general", show, onError);
+}
+
 export function onWindowError(show: (message: string) => void) {
   return listenSettings(
     "pluck:window-error",
@@ -315,16 +325,4 @@ function listenSettings(
     active = false;
     unsubscribe?.();
   };
-}
-
-export async function getStatus() {
-  const value = await invoke<unknown>("get_status");
-  if (
-    isRecord(value) &&
-    typeof value.trusted === "boolean" &&
-    (typeof value.shortcutError === "string" || value.shortcutError === null)
-  ) {
-    return { trusted: value.trusted, shortcutError: value.shortcutError };
-  }
-  throw new Error("无法读取快捷键与辅助功能权限状态。");
 }

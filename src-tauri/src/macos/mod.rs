@@ -1,5 +1,6 @@
 pub mod accessibility;
 pub mod apps;
+pub mod autostart;
 mod clipboard;
 pub mod credentials;
 pub mod panel;
