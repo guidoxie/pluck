@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Pluck</title>
+  <defs>
+    <path id="tile" d="M390 100H634C742 100 795 100 849 139C864 150 874 160 885 175C924 229 924 282 924 390V634C924 742 924 795 885 849C874 864 864 874 849 885C795 924 742 924 634 924H390C282 924 229 924 175 885C160 874 150 864 139 849C100 795 100 742 100 634V390C100 282 100 229 139 175C150 160 160 150 175 139C229 100 282 100 390 100Z"/>
+    <linearGradient id="jade" x1=".23" y1="0" x2=".72" y2="1">
+      <stop stop-color="#25c9ac"/>
+      <stop offset=".48" stop-color="#05958a"/>
+      <stop offset="1" stop-color="#05505a"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2=".15" y2="1">
+      <stop stop-color="#fff" stop-opacity=".55"/>
+      <stop offset=".55" stop-color="#c4fff8" stop-opacity=".06"/>
+      <stop offset="1" stop-color="#001e29" stop-opacity=".4"/>
+    </linearGradient>
+    <linearGradient id="porcelain" x1=".5" y1=".4" x2=".85" y2=".88">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#aff6e8"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="180%">
+      <feGaussianBlur stdDeviation="15"/>
+    </filter>
+    <g id="mark">
+      <path id="feather" d="M249 727C273 683 304 634 331 600C326 518 366 440 441 379L435 458C482 340 588 263 751 238Q790 231 784 271C777 340 764 395 741 448L618 490L718 491C678 551 636 588 582 612L486 606L531 636C484 651 437 656 416 649C463 566 555 459 658 370Q668 361 656 366C547 425 434 540 370 638Q337 689 302 759C282 791 229 764 249 727Z"/>
+      <path id="glint" transform="translate(14 15) scale(.92)" d="M320 239Q328 213 336 239C350 292 362 304 415 318Q441 326 415 334C362 348 350 360 336 413Q328 439 320 413C306 360 294 348 241 334Q215 326 241 318C294 304 306 292 320 239Z"/>
+    </g>
+  </defs>
+  <use xlink:href="#tile" y="15" fill="#031a20" opacity=".25" filter="url(#shadow)"/>
+  <use xlink:href="#tile" fill="url(#jade)"/>
+  <use xlink:href="#tile" transform="translate(4 4) scale(.9921875)" fill="none" stroke="url(#rim)" stroke-width="6"/>
+  <use xlink:href="#mark" y="16" fill="#002b36" opacity=".35" filter="url(#shadow)"/>
+  <use xlink:href="#feather" fill="url(#porcelain)"/>
+  <use xlink:href="#glint" fill="#ceffe1"/>
+</svg>

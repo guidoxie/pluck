@@ -1,7 +1,7 @@
 use crate::{commands::system, macos::accessibility};
 use tauri::{
     AppHandle,
-    menu::{Menu, MenuItem, NativeIcon, PredefinedMenuItem},
+    menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
 };
 
@@ -12,7 +12,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit-pluck", "退出 Pluck", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&settings, &access, &separator, &quit])?;
     TrayIconBuilder::with_id("pluck")
-        .native_icon(NativeIcon::Bookmarks)
+        .icon_templated(tauri::include_image!("icons/tray.png"))
         .tooltip("Pluck · ⌥D 显示划词浮条")
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {

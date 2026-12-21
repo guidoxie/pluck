@@ -1,4 +1,4 @@
-import { Shield } from "lucide-react";
+import { ControlIcon } from "../../components/ActionIcon";
 import { AppBlacklistCard } from "../../components/AppBlacklistCard";
 import { useBlacklistApps } from "../../hooks/useBlacklistApps";
 import { bundleIdKey, dedupeBlacklist, removeBlacklistApp } from "./draft";
@@ -18,18 +18,18 @@ export function Blacklist({ values, onChange }: Props) {
   }
 
   return (
-    <section className="flex-1 overflow-y-auto bg-paper">
-      <div className="mx-auto grid max-w-2xl gap-4 px-6 py-5">
-        <div className="grid gap-1">
-          <h2 className="flex items-center gap-2 font-semibold">
-            <Shield size={16} className="text-accent" /> 应用黑名单
+    <section className="sheet min-w-0 flex-1 overflow-y-auto">
+      <div className="mx-auto grid max-w-3xl gap-4 px-5 pt-3 pb-5">
+        <div className="grid gap-3">
+          <h2 className="editor-heading justify-start! font-semibold text-sm">
+            <ControlIcon name="disable" /> 应用黑名单
             {entries.length > 0 && (
               <span className="font-normal text-muted text-xs">{entries.length} 个应用</span>
             )}
           </h2>
           <p className="hint">
-            在这些应用中按 Option+D 时，Pluck
-            不会读取选区、模拟复制或显示浮条。可在划词浮条的「…」菜单中选择「在此应用中禁用」。
+            在这些应用中按 Option+D 时，Pluck 不会读取选区、模拟复制或显示浮条。
+            {entries.length > 0 && "可在划词浮条的「…」菜单中选择「在此应用中禁用」。"}
           </p>
         </div>
 
@@ -55,8 +55,10 @@ export function Blacklist({ values, onChange }: Props) {
             })}
           </div>
         ) : (
-          <div className="grid justify-items-center gap-2 rounded-xl border border-line border-dashed bg-canvas/50 px-6 py-10 text-center">
-            <Shield size={26} strokeWidth={1.5} className="text-accent" />
+          <div className="grid justify-items-center gap-2 px-6 py-16 text-center">
+            <span className="text-accent">
+              <ControlIcon name="disable" />
+            </span>
             <p className="font-medium">尚未添加屏蔽应用</p>
             <p className="hint max-w-sm">
               在其他应用中划词调出浮条后，点击「…」菜单中的「在此应用中禁用」即可添加到这里。

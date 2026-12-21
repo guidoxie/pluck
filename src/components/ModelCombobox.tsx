@@ -58,7 +58,7 @@ function ModelList({ id, options, selected, active, onSelect }: ListProps) {
       role="listbox"
       tabIndex={-1}
       aria-label="模型"
-      className="fixed z-20 overflow-y-auto overscroll-contain rounded-lg border border-line bg-paper p-1 shadow-lg"
+      className="toolbar-surface fixed z-20 overflow-y-auto overscroll-contain"
       onMouseDown={(event) => event.preventDefault()}
     >
       {options.map((item, index) => (
@@ -70,7 +70,7 @@ function ModelList({ id, options, selected, active, onSelect }: ListProps) {
           tabIndex={-1}
           aria-selected={item.id === selected}
           data-active={index === active}
-          className="flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-track/60 data-[active=true]:bg-accent/10 data-[active=true]:text-accent"
+          className="min-h-[34px] w-full px-2 py-1 text-left"
           title={item.id || item.name}
           onClick={() => onSelect(item.id)}
         >
@@ -171,7 +171,7 @@ export function ModelCombobox({ value, models, onChange }: Props) {
               type="button"
               tabIndex={-1}
               aria-label="清空模型"
-              className="grid size-6 place-items-center rounded hover:bg-track hover:text-ink"
+              className="grid size-6 place-items-center rounded-md hover:bg-accent/10 hover:text-accent"
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
                 input.current?.focus();
@@ -186,7 +186,7 @@ export function ModelCombobox({ value, models, onChange }: Props) {
             type="button"
             tabIndex={-1}
             aria-label={menu ? "收起模型列表" : "展开模型列表"}
-            className="grid size-6 place-items-center rounded hover:bg-track hover:text-ink"
+            className="grid size-6 place-items-center rounded-md hover:bg-accent/10 hover:text-accent"
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
               input.current?.focus();

@@ -1,4 +1,5 @@
-import { CodeXml, Copy, RotateCcw, Sparkles, Trash2 } from "lucide-react";
+import { Copy, RotateCcw, Trash2 } from "lucide-react";
+import { ActionIcon } from "../../components/ActionIcon";
 import type { Action, SavedSettings } from "../../services/settings";
 import { type Draft, prepareTrial } from "./draft";
 import { TrialPanel } from "./TrialPanel";
@@ -16,30 +17,28 @@ export function ActionEditor({ action, draft, saved, onChange, onCopy, onDelete 
   const { providers, defaultProviderId } = draft.values;
   const preset = saved.presets.find(({ id }) => id === action.id);
   const ai = action.kind === "ai";
-  const Icon = ai ? Sparkles : CodeXml;
   const defaultProvider = providers.find(({ id }) => id === defaultProviderId);
   const missing = action.providerId && !providers.some(({ id }) => id === action.providerId);
   const content = ai ? "systemPrompt" : "script";
 
   return (
-    <section className="min-w-0 flex-1 overflow-y-auto bg-paper">
-      <div className="mx-auto grid max-w-3xl gap-4 px-6 pt-3 pb-5">
-        <div className="flex items-center justify-between">
-          <h2 className="flex items-center gap-2 font-semibold">
-            <Icon size={16} className="text-accent" />
-            {ai ? "AI 动作" : "本地工具"}
-            <span className="text-muted text-xs font-normal">{preset ? "预置" : "自定义"}</span>
+    <section className="sheet min-w-0 flex-1 overflow-y-auto">
+      <div className="mx-auto grid max-w-3xl gap-4 px-5 pt-3 pb-4 [@media(max-height:580px)]:gap-2">
+        <div className="editor-heading">
+          <h2 className="flex min-w-0 items-center gap-1.5 font-semibold">
+            <ActionIcon action={action} />
+            <span className="truncate text-sm">{action.label || "未命名动作"}</span>
+            <span className="shrink-0 border-line border-l pl-2 font-normal text-muted text-xs">
+              {preset ? "预置" : "自定义"}
+              {ai ? " AI 动作" : "本地工具"}
+            </span>
           </h2>
-          <div className="flex text-muted text-xs">
-            <button className="button hover:bg-track" type="button" onClick={onCopy}>
+          <div className="flex shrink-0 text-muted text-xs">
+            <button className="button" type="button" onClick={onCopy}>
               <Copy size={14} /> 复制动作
             </button>
             {preset ? (
-              <button
-                className="button hover:bg-track"
-                type="button"
-                onClick={() => onChange(preset)}
-              >
+              <button className="button" type="button" onClick={() => onChange(preset)}>
                 <RotateCcw size={14} /> 恢复预置
               </button>
             ) : (
@@ -91,7 +90,7 @@ export function ActionEditor({ action, draft, saved, onChange, onCopy, onDelete 
         <label className="grid min-w-0 gap-1.5 font-medium">
           {ai ? "系统提示词" : "JavaScript 函数"}
           <textarea
-            className={`min-h-22 min-w-0 resize-y select-text rounded-lg border border-line bg-canvas p-3 font-normal leading-5 focus-visible:outline-accent ${ai ? "h-[min(7rem,100vh_-_480px)]" : "h-[min(10rem,100vh_-_480px)] font-mono text-xs"}`}
+            className={`h-[min(16rem,100vh_-_500px)] min-h-22 min-w-0 resize-y select-text rounded-lg border border-line bg-canvas p-3 font-normal leading-5 focus-visible:outline-accent ${ai ? "" : "font-mono text-xs"}`}
             spellCheck={false}
             autoCorrect="off"
             autoCapitalize="none"

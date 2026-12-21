@@ -125,7 +125,7 @@ export function TrialPanel({ trial }: { trial: Trial }) {
         )}
       </div>
       <textarea
-        className="h-18 min-h-16 min-w-0 resize-y select-text rounded-lg border border-line bg-canvas p-3 leading-5 focus-visible:outline-accent"
+        className="h-18 min-h-16 [@media(max-height:580px)]:h-16 min-w-0 resize-y select-text rounded-lg border border-line bg-canvas p-3 leading-5 focus-visible:outline-accent"
         id="trial-sample"
         placeholder="手动输入样例，试运行当前编辑的动作"
         spellCheck={false}
@@ -136,7 +136,7 @@ export function TrialPanel({ trial }: { trial: Trial }) {
           setStage({ state: "idle" });
         }}
       />
-      <div ref={output} aria-live="polite" className="min-w-0">
+      <div ref={output} aria-live="polite" className="min-w-0 empty:hidden">
         {error && <p className="select-text text-xs text-warning">{error}</p>}
         {stage.state === "stopped" && <p className="hint">已停止试运行</p>}
         {stage.state === "done" && (

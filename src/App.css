@@ -83,30 +83,36 @@ textarea:not(.composer-input):focus-visible {
   outline: none;
 }
 
-.brand-mark {
-  @apply grid size-12 place-items-center rounded-[14px] text-white shadow-sm;
-  background: linear-gradient(145deg, #169c8c, #096b69 80%);
-  box-shadow:
-    inset 0 1px #ffffff52,
-    inset 0 -2px #073e4026,
-    0 2px 4px #1333311f;
-}
-
 .wordmark {
-  font:
-    bold 26px / 1 Georgia,
-    serif;
+  @apply text-[23px] leading-none font-bold;
   letter-spacing: -0.045em;
 }
 
 kbd {
-  @apply flex h-8 min-w-8 items-center justify-center gap-1 rounded-lg border border-line bg-paper px-2 font-medium;
+  @apply flex h-6 min-w-6 items-center justify-center gap-1 rounded-md border border-line bg-paper px-1.5 font-medium;
   font-family: inherit;
   box-shadow: 0 2px var(--line);
 }
 
-.sheet {
-  @apply rounded-xl border border-line bg-paper shadow-xs;
+.sheet,
+.toolbar-surface {
+  @apply rounded-[13px] border border-ink/10 bg-paper text-ink shadow-xs dark:border-ink/15;
+}
+
+.editor-heading {
+  @apply flex min-h-11 items-center justify-between gap-2 border-line border-b pb-2.5;
+}
+
+.settings-row {
+  @apply flex h-9 items-center gap-1.5 rounded-[7px] px-2 text-left font-medium;
+}
+
+.settings :is(input:not([type="checkbox"]), select, textarea) {
+  @apply rounded-[7px] bg-canvas/70;
+}
+
+.settings :is(input:not([type="checkbox"]), select, textarea):focus-visible {
+  @apply border-accent bg-paper outline-2 outline-accent/15 outline-offset-0;
 }
 
 .hint {
@@ -232,20 +238,26 @@ kbd {
   }
 }
 
-.toolbar-action {
-  @apply h-6 rounded-md;
-}
-
 .toolbar-surface button {
-  @apply transition-none;
+  @apply flex items-center gap-1.5 rounded-[7px] font-medium transition-none;
 }
 
-.toolbar-surface button:enabled[data-hovered] {
-  @apply bg-black/5 dark:bg-white/10;
+.settings
+  :is(.settings-row, .toolbar-surface button):is([aria-pressed="true"], [data-active="true"]),
+.settings :is(.button:not(.primary-button, .text-warning), .icon-button):enabled:hover,
+.settings :is(.settings-row, .toolbar-surface button):not(:disabled):hover,
+.toolbar-surface button:enabled:is([data-hovered], :focus-visible) {
+  @apply bg-accent/10 text-accent;
+  outline-offset: -2px;
+}
+
+.settings .settings-row:active,
+.toolbar-surface button:enabled:active {
+  @apply bg-accent/20 text-accent;
 }
 
 .toolbar-surface {
-  @apply rounded-[11px] border border-ink/6 bg-paper text-ink;
+  @apply p-1.5;
   box-shadow:
     0 4px 12px rgb(0 0 0 / 9%),
     0 1px 3px rgb(0 0 0 / 5%);
@@ -253,7 +265,6 @@ kbd {
 
 @media (prefers-color-scheme: dark) {
   .toolbar-surface {
-    @apply border-ink/15;
     box-shadow: 0 3px 12px rgb(0 0 0 / 32%);
   }
 }

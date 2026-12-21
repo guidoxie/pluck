@@ -33,17 +33,13 @@ export function AgentPicker({ scan, onSelect, onRefresh, onCancel }: Props) {
   const manual = agentKinds.filter((kind) => !found.some((agent) => agent.kind === kind));
 
   return (
-    <div className="mx-auto grid h-fit w-full min-w-0 max-w-3xl gap-5 px-6 pt-3 pb-5">
-      <div className="flex items-center justify-between">
+    <div className="mx-auto grid h-fit w-full min-w-0 max-w-3xl gap-5 px-5 pt-3 pb-5">
+      <div className="editor-heading">
         <h2 className="flex items-center gap-2 font-semibold">
-          <SquareTerminal size={16} className="text-accent" />
+          <SquareTerminal size={18} className="text-accent" />
           添加智能体
         </h2>
-        <button
-          type="button"
-          className="button text-muted text-xs hover:bg-track"
-          onClick={onCancel}
-        >
+        <button type="button" className="button text-muted text-xs" onClick={onCancel}>
           取消
         </button>
       </div>

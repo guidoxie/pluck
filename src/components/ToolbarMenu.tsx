@@ -1,6 +1,6 @@
 import type { KeyboardEvent, Ref } from "react";
 import type { ToolbarAction } from "../services/toolbar";
-import { ActionIcon } from "./ActionIcon";
+import { ActionIcon, ControlIcon } from "./ActionIcon";
 
 interface Props {
   ref: Ref<HTMLDivElement>;
@@ -23,8 +23,7 @@ function navigate(event: KeyboardEvent<HTMLDivElement>) {
   if (items[next] instanceof HTMLButtonElement) items[next].focus();
 }
 
-const row =
-  "flex h-[38px] w-full items-center gap-2 rounded-[7px] px-2.5 text-left whitespace-nowrap";
+const row = "h-[34px] w-full px-2 text-left whitespace-nowrap";
 
 export function ToolbarMenu({
   ref,
@@ -43,11 +42,11 @@ export function ToolbarMenu({
       role="menu"
       aria-label="更多动作"
       onKeyDown={navigate}
-      className="toolbar-surface invisible absolute z-10 w-max min-w-32 max-w-56 overflow-y-auto p-1 data-[placed]:visible"
+      className="toolbar-surface invisible absolute z-10 w-max min-w-42 max-w-56 overflow-y-auto data-[placed]:visible"
     >
       {actions.length > 0 && (
         <>
-          <div className="max-h-57 overflow-y-auto overscroll-contain">
+          <div className="max-h-51 overflow-y-auto overscroll-contain">
             {actions.map((action) => (
               <button
                 key={action.id}
@@ -63,7 +62,7 @@ export function ToolbarMenu({
               </button>
             ))}
           </div>
-          <hr className="mx-2.5 my-1 border-line/75" />
+          <hr className="mx-2 my-1 border-line" />
         </>
       )}
       <button
@@ -74,9 +73,11 @@ export function ToolbarMenu({
         title={canDisableApp ? `将「${sourceApp}」加入应用黑名单` : "无法获取来源应用的标识"}
         onClick={onDisable}
       >
+        <ControlIcon name="disable" />
         在此应用中禁用
       </button>
       <button type="button" role="menuitem" className={row} disabled={busy} onClick={onSettings}>
+        <ControlIcon name="settings" />
         更多设置…
       </button>
     </div>

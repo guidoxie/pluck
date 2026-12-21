@@ -1,6 +1,6 @@
-import { Ellipsis, LoaderCircle } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
-import { ActionIcon } from "../components/ActionIcon";
+import { ActionIcon, ControlIcon } from "../components/ActionIcon";
 import { ToolbarMenu } from "../components/ToolbarMenu";
 import { useToolbarLayout } from "../hooks/useToolbarLayout";
 import { errorMessage, openSettings } from "../services/desktop";
@@ -55,16 +55,16 @@ export function ActionBar({ offer }: { offer: Offer }) {
 
   return (
     <main className="relative h-full select-none text-sm">
-      <article ref={bar} className="toolbar-surface absolute top-3 left-3 w-max max-w-[640px] p-2">
+      <article ref={bar} className="toolbar-surface absolute top-3 left-3 w-max max-w-[640px]">
         <div className="flex items-center">
-          <div className="grid min-w-0 auto-cols-[minmax(0,auto)] grid-flow-col gap-2">
+          <div className="grid min-w-0 auto-cols-[minmax(0,auto)] grid-flow-col gap-1">
             {actions.slice(0, primaryCount).map((action) => (
               <button
                 type="button"
                 key={action.id}
                 title={action.label}
                 disabled={busy}
-                className="toolbar-action flex min-w-0 items-center gap-1 px-1 font-medium"
+                className="h-7 min-w-0 px-2"
                 onClick={() => run(action)}
               >
                 <ActionIcon action={action} />
@@ -73,7 +73,7 @@ export function ActionBar({ offer }: { offer: Offer }) {
             ))}
           </div>
           {actions.length > 0 && (
-            <div className="mr-2 ml-auto h-3 shrink-0 border-line border-r pl-2" />
+            <div className="mr-1.5 ml-auto h-4 shrink-0 border-line border-r pl-1.5" />
           )}
           <button
             ref={trigger}
@@ -84,13 +84,13 @@ export function ActionBar({ offer }: { offer: Offer }) {
             aria-haspopup="menu"
             aria-controls={expanded ? "toolbar-menu" : undefined}
             disabled={busy}
-            className="toolbar-action grid w-6 shrink-0 place-items-center"
+            className="size-7 shrink-0 justify-center"
             onClick={() => setExpanded(!expanded)}
           >
             {busy ? (
-              <LoaderCircle size={15} className="animate-spin" />
+              <LoaderCircle size={18} aria-hidden className="animate-spin" />
             ) : (
-              <Ellipsis size={16} aria-hidden />
+              <ControlIcon name="more" />
             )}
           </button>
         </div>

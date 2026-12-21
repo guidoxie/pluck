@@ -1,5 +1,7 @@
-import { Check, Feather, ListChecks, LoaderCircle, Network, Option, Shield } from "lucide-react";
+import { Check, LoaderCircle, Option } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import pluckIcon from "../assets/pluck.svg";
+import { ControlIcon } from "../components/ActionIcon";
 import { errorMessage } from "../services/desktop";
 import {
   getSettings,
@@ -21,9 +23,9 @@ type SettingsState =
   | { state: "loaded"; settings: SavedSettings };
 
 const tabs = [
-  { id: "actions", label: "动作", icon: ListChecks },
-  { id: "providers", label: "模型服务", icon: Network },
-  { id: "blacklist", label: "应用黑名单", icon: Shield },
+  { id: "actions", label: "动作", icon: "actions" },
+  { id: "providers", label: "模型服务", icon: "providers" },
+  { id: "blacklist", label: "应用黑名单", icon: "disable" },
 ] as const;
 
 type Tab = (typeof tabs)[number]["id"];
@@ -66,35 +68,35 @@ export function SettingsWindow() {
   }, [load]);
 
   return (
-    <main className="mx-auto flex h-full select-none flex-col bg-canvas">
-      <header className="flex items-center justify-between gap-3 border-line border-b px-5 py-3">
-        <div className="flex items-center gap-2.5">
-          <div className="brand-mark size-9! rounded-[11px]!">
-            <Feather size={21} strokeWidth={1.7} />
-          </div>
+    <main className="settings flex h-full select-none flex-col bg-canvas">
+      <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 px-5 py-3">
+        <div className="flex items-center gap-1.5">
+          <img src={pluckIcon} alt="" draggable={false} className="-ml-1 size-11" />
           <h1 className="wordmark">Pluck</h1>
         </div>
-        <nav className="flex rounded-[10px] bg-track p-[3px]" aria-label="设置">
-          {tabs.map(({ id, label, icon: Icon }) => (
+        <nav className="toolbar-surface flex gap-1 text-sm" aria-label="设置">
+          {tabs.map(({ id, label, icon }) => (
             <button
               type="button"
               key={id}
               aria-pressed={tab === id}
-              className="button text-muted hover:text-ink aria-pressed:bg-paper aria-pressed:text-accent aria-pressed:shadow-sm"
+              className="h-7 px-2.5"
               onClick={() => {
                 setNotice("");
                 setTab(id);
               }}
             >
-              <Icon size={15} />
+              <ControlIcon name={icon} />
               {label}
             </button>
           ))}
         </nav>
-        <AccessStatus />
+        <div className="justify-self-end">
+          <AccessStatus />
+        </div>
       </header>
       {notice && (
-        <p role="status" className="border-line border-b bg-accent/10 px-5 py-2 text-accent">
+        <p role="status" className="mx-4 mb-3 rounded-lg bg-accent/10 px-3 py-2 text-accent">
           {notice}
         </p>
       )}
@@ -174,7 +176,7 @@ function SettingsEditor({ initial, actionId, selectAction, tab, onSaved }: Edito
 
   return (
     <>
-      <fieldset disabled={saving} className="flex min-h-0 min-w-0 flex-1">
+      <fieldset disabled={saving} className="flex min-h-0 min-w-0 flex-1 gap-3 px-4">
         {tab === "actions" ? (
           <Actions
             draft={draft}
@@ -198,7 +200,7 @@ function SettingsEditor({ initial, actionId, selectAction, tab, onSaved }: Edito
           />
         )}
       </fieldset>
-      <footer className="flex items-center justify-between gap-4 border-line border-t px-5 py-3">
+      <footer className="flex items-center justify-between gap-4 px-5 py-3">
         <div aria-live="polite" className="min-w-0 text-xs">
           {status.state === "error" ? (
             <p className="max-h-20 overflow-auto text-warning">{status.message}</p>
@@ -220,7 +222,7 @@ function SettingsEditor({ initial, actionId, selectAction, tab, onSaved }: Edito
           {changed && (
             <button
               type="button"
-              className="button text-muted hover:bg-track"
+              className="button text-muted"
               disabled={saving}
               onClick={() => edit({ values: saved, keys: new Map() })}
             >

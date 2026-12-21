@@ -48,8 +48,8 @@ export function Actions({ draft, saved, id, select, onChange }: Props) {
 
   return (
     <>
-      <aside className="flex w-56 shrink-0 flex-col border-line border-r px-3 py-3">
-        <div className="mb-2 flex items-center justify-between pl-2">
+      <aside className="sheet flex w-55 shrink-0 flex-col px-2 pt-3 pb-2">
+        <div className="editor-heading mb-1.5 pl-2">
           <h2 className="font-semibold">浮条顺序</h2>
           <div>
             <button
@@ -74,16 +74,13 @@ export function Actions({ draft, saved, id, select, onChange }: Props) {
             </button>
           </div>
         </div>
-        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto" ref={list}>
+        <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto" ref={list}>
           {actions.map((item, i) => {
             const name = item.label || "未命名动作";
             return (
-              <div
-                key={item.id}
-                className={`flex items-center rounded-lg pr-2.5 ${i === index ? "bg-accent/10 text-accent" : "hover:bg-track/60"}`}
-              >
+              <div key={item.id} className="settings-row" data-active={i === index}>
                 <button
-                  className={`flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 text-left font-medium ${item.enabled ? "" : "opacity-60"}`}
+                  className={`flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-[7px] text-left ${item.enabled ? "" : "opacity-60"}`}
                   type="button"
                   title={name}
                   aria-pressed={i === index}
@@ -106,20 +103,12 @@ export function Actions({ draft, saved, id, select, onChange }: Props) {
             );
           })}
         </div>
-        <div className="mt-3 grid gap-2 border-line border-t pt-3">
-          <button
-            type="button"
-            className="button outline-button"
-            onClick={() => append(newAction("ai"))}
-          >
-            <Plus size={15} /> 新建 AI 动作
+        <div className="mt-2 grid gap-0.5 border-line border-t pt-2">
+          <button type="button" className="settings-row" onClick={() => append(newAction("ai"))}>
+            <Plus size={17} className="text-accent" /> 新建 AI 动作
           </button>
-          <button
-            type="button"
-            className="button outline-button"
-            onClick={() => append(newAction("tool"))}
-          >
-            <Plus size={15} /> 新建本地工具
+          <button type="button" className="settings-row" onClick={() => append(newAction("tool"))}>
+            <Plus size={17} className="text-accent" /> 新建本地工具
           </button>
         </div>
       </aside>

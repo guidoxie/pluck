@@ -1,5 +1,6 @@
-import { Feather, Pin, Settings, Square, X } from "lucide-react";
+import { Pin, Settings, Square, X } from "lucide-react";
 import { useEffect } from "react";
+import pluckIcon from "../assets/pluck.svg";
 import { FollowUpComposer } from "../components/FollowUpComposer";
 import { ResizeHandles } from "../components/ResizeHandles";
 import { useCardActions } from "../hooks/useCardActions";
@@ -55,7 +56,7 @@ function ResultCard() {
           onPointerDown={startDrag}
           className="flex cursor-default select-none items-center gap-0.5 border-line border-b py-1.5 pr-2 pl-3.5"
         >
-          <Feather size={16} className="text-accent" />
+          <img src={pluckIcon} alt="" draggable={false} className="size-5 shrink-0" />
           <h1 className="ml-1 max-w-48 truncate font-semibold">{label}</h1>
           <span className="hint mx-2 flex-1 truncate">{source}</span>
           <button

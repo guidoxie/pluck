@@ -39,19 +39,19 @@ function ProviderList({ providers, defaultProviderId, selectedId, select }: List
   }, [index]);
 
   return (
-    <div className="min-h-0 flex-1 space-y-1 overflow-y-auto" ref={list}>
+    <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto" ref={list}>
       {providers.map((item) => {
         const ServiceIcon = item.kind === "openai-compatible" ? Braces : SquareTerminal;
         return (
           <button
             type="button"
-            className="flex h-10 w-full items-center gap-2 rounded-lg px-2.5 text-left font-medium hover:bg-track/60 aria-pressed:bg-accent/10 aria-pressed:text-accent"
+            className="settings-row w-full"
             key={item.id}
             title={item.name}
             aria-pressed={selectedId === item.id}
             onClick={() => select(item.id)}
           >
-            <ServiceIcon size={16} className="shrink-0" />
+            <ServiceIcon size={18} className="shrink-0" />
             <span className="flex-1 truncate">{item.name || "未命名服务"}</span>
             {defaultProviderId === item.id && <span className="text-accent text-xs">默认</span>}
           </button>
@@ -119,35 +119,31 @@ export function Providers({ draft, saved, id, select, onChange }: Props) {
 
   return (
     <>
-      <aside className="flex w-56 shrink-0 flex-col border-line border-r px-3 py-3">
-        <h2 className="mb-2 flex h-8 items-center pl-2 font-semibold">模型服务</h2>
+      <aside className="sheet flex w-55 shrink-0 flex-col px-2 pt-3 pb-2">
+        <h2 className="editor-heading mb-1.5 pl-2 font-semibold">模型服务</h2>
         <ProviderList
           providers={providers}
           selectedId={view.state === "edit" ? current?.id : undefined}
           defaultProviderId={defaultProviderId}
           select={showProvider}
         />
-        <div className="mt-3 grid gap-2 border-line border-t pt-3">
+        <div className="mt-2 grid gap-0.5 border-line border-t pt-2">
           <button
             type="button"
-            className="button outline-button aria-pressed:bg-accent/10 aria-pressed:text-accent"
+            className="settings-row"
             aria-pressed={view.state !== "edit"}
             disabled={view.state === "loading"}
             onClick={scan}
           >
-            <Plus size={15} /> 添加智能体
+            <Plus size={17} className="text-accent" /> 添加智能体
           </button>
-          <button
-            type="button"
-            className="button outline-button"
-            onClick={() => add("openai-compatible")}
-          >
-            <Plus size={15} /> 添加 OpenAI 兼容接口
+          <button type="button" className="settings-row" onClick={() => add("openai-compatible")}>
+            <Plus size={17} className="text-accent" /> 添加 OpenAI 兼容接口
           </button>
         </div>
       </aside>
       <section
-        className="flex min-w-0 flex-1 overflow-y-auto bg-paper"
+        className="sheet flex min-w-0 flex-1 overflow-y-auto"
         key={view.state === "edit" ? current?.id : "picker"}
       >
         {view.state !== "edit" ? (
@@ -164,10 +160,10 @@ export function Providers({ draft, saved, id, select, onChange }: Props) {
             </p>
           </div>
         ) : (
-          <div className="mx-auto grid h-fit w-full min-w-0 max-w-3xl gap-5 px-6 pt-3 pb-5">
-            <div className="flex items-center justify-between">
+          <div className="mx-auto grid h-fit w-full min-w-0 max-w-3xl gap-5 px-5 pt-3 pb-5">
+            <div className="editor-heading">
               <h2 className="flex items-center gap-2 font-semibold">
-                <Icon size={16} className="text-accent" />
+                <Icon size={18} className="text-accent" />
                 {current.kind === "openai-compatible"
                   ? "OpenAI 兼容接口"
                   : agentNames[current.kind]}
