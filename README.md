@@ -148,3 +148,14 @@ bun run tauri dev
 - `bun run dev`：仅启动前端页面预览（菜单栏、快捷键和划词功能需要完整的桌面运行时）。
 
 更多技术细节见[项目架构](docs/architecture.md)、[术语表](GLOSSARY.md)和[卡片追问上下文设计](docs/adr/0005-in-memory-replay-for-card-follow-up.md)。
+
+## 参考与致谢
+
+Pluck 的产品与交互设计参考了以下项目和产品：
+
+- [PickBar](https://github.com/wmuj/PickBar)
+- 豆包
+
+## 许可证
+
+本项目基于 [MIT License](LICENSE) 开源。
