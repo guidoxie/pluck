@@ -3,23 +3,28 @@ import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { AppBlacklistCard } from "../src/components/AppBlacklistCard";
 import {
   cancelTestAction,
   getSettings,
   keyStatus,
   onAppDisabled,
   onProviderNeeded,
+  resolveBlacklistApps,
   saveSettings,
   testAction,
 } from "../src/services/settings";
 import { Actions } from "../src/windows/settings/Actions";
+import { Blacklist } from "../src/windows/settings/Blacklist";
 import {
+  dedupeBlacklist,
   editProvider,
   mergeDisabledApp,
   moveAction,
   newAction,
   newProvider,
   prepareTrial,
+  removeBlacklistApp,
 } from "../src/windows/settings/draft";
 
 const first = {
@@ -231,4 +236,89 @@ test("disabling an app updates the preloaded editor without invalidating pending
   expect(current.draft.values.blacklist).toEqual(["org.Other", "org.Editor"]);
   expect(current.draft.values.actions).toEqual([tool]);
   expect(current.draft.keys).toBe(pending.keys);
+});
+
+test("blacklist helpers deduplicate and remove bundle ids case-insensitively", () => {
+  const deduped = dedupeBlacklist([
+    "com.apple.Safari",
+    " com.apple.safari ",
+    "com.tencent.xinWeChat",
+    " ",
+    "COM.TENCENT.XINWECHAT",
+  ]);
+  expect(deduped).toEqual(["com.apple.Safari", "com.tencent.xinWeChat"]);
+  expect(removeBlacklistApp(deduped, "COM.APPLE.SAFARI")).toEqual(["com.tencent.xinWeChat"]);
+});
+
+test("blacklist app metadata IPC validates icons and skips empty queries", async () => {
+  const png = "data:image/png;base64,iVBORw0KGgo=";
+  let calls = 0;
+  mockIPC((command, payload) => {
+    calls++;
+    expect(command).toBe("resolve_blacklist_apps");
+    expect(payload).toEqual({ bundleIds: ["com.apple.Safari"] });
+    return [{ bundleId: "com.apple.Safari", name: "Safari 浏览器", icon: png }];
+  });
+  expect(await resolveBlacklistApps([])).toEqual([]);
+  expect(calls).toBe(0);
+  expect(await resolveBlacklistApps(["com.apple.Safari"])).toEqual([
+    { bundleId: "com.apple.Safari", name: "Safari 浏览器", icon: png },
+  ]);
+
+  for (const bad of [
+    "not-an-array",
+    [{ bundleId: 123, name: null, icon: null }],
+    [{ bundleId: "com.apple.Safari", name: "Safari", icon: "https://evil.example/a.png" }],
+    [{ bundleId: "com.apple.Safari", name: "Safari", icon: "javascript:alert(1)" }],
+  ]) {
+    mockIPC(() => bad);
+    await expect(resolveBlacklistApps(["com.apple.Safari"])).rejects.toThrow();
+  }
+});
+
+test("blacklist renders one card per app with icon, name, and remove button only", () => {
+  const png = "data:image/png;base64,iVBORw0KGgo=";
+  const card = renderToStaticMarkup(
+    createElement(AppBlacklistCard, {
+      bundleId: "com.apple.Safari",
+      info: { bundleId: "com.apple.Safari", name: "Safari 浏览器", icon: png },
+      onRemove: () => {},
+    }),
+  );
+  expect(card).toContain(`src="${png}"`);
+  expect(card).toContain("Safari 浏览器");
+  expect(card).toContain("com.apple.Safari");
+  expect(card).toContain('aria-label="移出 Safari 浏览器"');
+
+  const missingCard = renderToStaticMarkup(
+    createElement(AppBlacklistCard, {
+      bundleId: "com.example.Uninstalled",
+      info: { bundleId: "com.example.Uninstalled", name: null, icon: null },
+      onRemove: () => {},
+    }),
+  );
+  expect(missingCard).not.toContain("<img");
+  expect(missingCard).toContain("com.example.Uninstalled");
+  expect(missingCard).toContain("未在本机找到此应用");
+  expect(missingCard).toContain('aria-label="移出 com.example.Uninstalled"');
+
+  const populated = renderToStaticMarkup(
+    createElement(Blacklist, {
+      values: ["com.apple.Safari", "com.apple.Mail"],
+      onChange: () => {},
+    }),
+  );
+  expect(populated).not.toContain("<textarea");
+  expect(populated).not.toContain("选择应用");
+  expect(populated).not.toContain("手动输入");
+  expect(populated).toContain("2 个应用");
+  expect(populated).toContain("com.apple.Safari");
+  expect(populated).toContain("com.apple.Mail");
+
+  const empty = renderToStaticMarkup(createElement(Blacklist, { values: [], onChange: () => {} }));
+  expect(empty).toContain("尚未添加屏蔽应用");
+  expect(empty).toContain("在此应用中禁用");
+  expect(empty).not.toContain("<textarea");
+  expect(empty).not.toContain("选择应用");
+  expect(empty).not.toContain("手动输入");
 });

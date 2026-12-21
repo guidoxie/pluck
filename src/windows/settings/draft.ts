@@ -112,11 +112,34 @@ export interface EditorState {
   draft: Draft;
 }
 
+export function bundleIdKey(id: string): string {
+  return id.trim().toLowerCase();
+}
+
+export function dedupeBlacklist(list: string[]): string[] {
+  const seen = new Set<string>();
+  const next: string[] = [];
+  for (const raw of list) {
+    const id = raw.trim();
+    if (!id) continue;
+    const key = bundleIdKey(id);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    next.push(id);
+  }
+  return next;
+}
+
+export function removeBlacklistApp(current: string[], target: string): string[] {
+  const key = bundleIdKey(target);
+  return current.filter((item) => bundleIdKey(item) !== key);
+}
+
 // The toolbar writes just one new app. Never reload over an unsaved prompt,
 // provider credential or an intentional removal from the draft blacklist.
 export function mergeDisabledApp({ saved, draft }: EditorState, id: string): EditorState {
-  const contains = (list: string[]) =>
-    list.some((item) => item.trim().toLowerCase() === id.toLowerCase());
+  const key = bundleIdKey(id);
+  const contains = (list: string[]) => list.some((item) => bundleIdKey(item) === key);
   if (contains(saved.blacklist)) return { saved, draft };
   const next = { ...saved, blacklist: [...saved.blacklist, id] };
   const values =

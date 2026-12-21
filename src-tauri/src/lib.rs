@@ -56,6 +56,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             system::get_settings,
             system::detect_agents,
+            system::resolve_blacklist_apps,
             system::list_agent_models,
             system::cancel_agent_models,
             system::save_settings,

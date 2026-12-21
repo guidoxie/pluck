@@ -18,6 +18,12 @@ export interface DetectedAgent {
   path: string | null;
 }
 
+export interface AppInfo {
+  bundleId: string;
+  name: string | null;
+  icon: string | null;
+}
+
 function isAgentKind(kind: unknown): kind is AgentKind {
   return agentKinds.some((agent) => kind === agent);
 }
@@ -177,6 +183,30 @@ function parseSettings(value: unknown): SavedSettings {
 
 export async function getSettings() {
   return parseSettings(await invoke<unknown>("get_settings"));
+}
+
+function parseAppInfo(value: unknown): AppInfo {
+  if (isRecord(value)) {
+    const { bundleId, name, icon } = value;
+    if (
+      typeof bundleId === "string" &&
+      (name === null || typeof name === "string") &&
+      (icon === null || (typeof icon === "string" && icon.startsWith("data:image/png;base64,")))
+    ) {
+      return { bundleId, name, icon };
+    }
+  }
+  throw new Error("无法识别应用信息。");
+}
+
+function parseAppInfoList(value: unknown): AppInfo[] {
+  if (!Array.isArray(value)) throw new Error("无法识别应用列表。");
+  return value.map(parseAppInfo);
+}
+
+export async function resolveBlacklistApps(bundleIds: string[]): Promise<AppInfo[]> {
+  if (!bundleIds.length) return [];
+  return parseAppInfoList(await invoke<unknown>("resolve_blacklist_apps", { bundleIds }));
 }
 
 export function keyStatus(saved: ProviderConfig | undefined, baseUrl: string) {

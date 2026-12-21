@@ -1,7 +1,11 @@
 use crate::{
     agents::{self, AgentModel, DetectedAgent},
     config::{self, ProviderKind, SavedSettings, Settings},
-    macos::{accessibility, resize},
+    macos::{
+        accessibility,
+        apps::{self, AppInfo},
+        resize,
+    },
     shortcut::ShortcutStateInfo,
     windows::{self, Popup},
 };
@@ -24,6 +28,17 @@ pub async fn detect_agents(window: WebviewWindow) -> Result<[DetectedAgent; 4], 
     tokio::task::spawn_blocking(agents::detect)
         .await
         .map_err(|_| "无法检测智能体，请重试。".to_owned())
+}
+
+#[tauri::command]
+pub async fn resolve_blacklist_apps(
+    window: WebviewWindow,
+    bundle_ids: Vec<String>,
+) -> Result<Vec<AppInfo>, String> {
+    super::require_window(&window, "settings")?;
+    tokio::task::spawn_blocking(move || apps::resolve_apps(bundle_ids))
+        .await
+        .map_err(|_| "无法读取应用信息，请重试。".to_owned())
 }
 
 #[tauri::command]

@@ -38,8 +38,8 @@ core-graphics = { version = "0.25", features = ["elcapitan"] }
 dispatch2 = "0.3"
 block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace", "NSRunningApplication", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSWindow", "libc", "NSPanel", "NSColor", "NSView", "NSGraphics", "NSScreen", "NSEvent", "NSTrackingArea", "block2"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSFileManager", "NSString", "NSData", "NSEnumerator"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSBitmapImageRep", "NSColor", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSPanel", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication", "NSScreen", "NSTrackingArea", "NSView", "NSWindow", "NSWorkspace", "block2", "libc"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSData", "NSDictionary", "NSEnumerator", "NSFileManager", "NSGeometry", "NSString", "NSURL"] }
 security-framework = "3"
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

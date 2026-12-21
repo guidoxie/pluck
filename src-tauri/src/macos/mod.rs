@@ -1,4 +1,5 @@
 pub mod accessibility;
+pub mod apps;
 mod clipboard;
 pub mod credentials;
 pub mod panel;
