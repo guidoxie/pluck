@@ -23,9 +23,9 @@ Pluck 开箱自带 6 个动作。浮条上默认显示前 4 个，其余的收�
 
 ## 3 步开始使用
 
-> 目前支持搭载 Apple 芯片（M 系列）的 Mac。v0.1.0 仅发布源码，可从 [Releases](https://github.com/guidoxie/pluck/releases) 下载并[构建 DMG 安装包](#构建-dmg-安装包)。
+> 目前支持搭载 Apple 芯片（M 系列）的 Mac。v0.1.0 仅发布源码，请从 [Releases](https://github.com/guidoxie/pluck/releases) 下载源码，按[构建指南](#从源码运行与构建)制作 DMG 安装包。
 
-1. **打开应用**：在「应用程序」中双击 `Pluck.app`。开发调试也可以直接[从源码运行](#从源码运行)。
+1. **打开应用**：在「应用程序」中双击 `Pluck.app`。开发调试时也可以[直接运行桌面应用](#开发运行)。
 2. **开启辅助功能权限**：点击屏幕顶部菜单栏里的 Pluck 图标，选择「打开 Pluck 设置…」，进入「通用」，点「授权辅助功能」。在弹出的「系统设置 → 隐私与安全性 → 辅助功能」里把 Pluck 的开关打开，回到设置页看到「辅助功能已授权」就可以了。
 3. **马上试一下**：不用配 AI 也能先体验——选中下面这串数字 `1700000000123`，按 <kbd>Option</kbd> + <kbd>D</kbd>，点浮条右侧的「… → 时间戳转换」。在北京时间（UTC+8）下，卡片会立刻显示 `2023-11-15 06:13:20.123`。
 
@@ -132,18 +132,37 @@ function transform(text) {
   - Pluck 自己不会把你的划词内容或对话写进配置文件或历史记录。使用 Antigravity 时，它会在本机生成会话记录，Pluck 会尽量帮忙清理，但仍可能留下日志副本。
 - **关于读取选中文字**：大多数应用能直接读取选区。极少数应用读不到时，Pluck 会先备份剪贴板、临时复制一下选中文字，再尽量恢复你原来的剪贴板内容。部分代码编辑器在没选中文字时会默认复制整行，使用 AI 功能前记得确认已经选中要处理的文字。
 
-## 构建 DMG 安装包
+## 从源码运行与构建
 
-在搭载 Apple 芯片的 Mac 上安装 Bun、Rust 和 Xcode 命令行工具。从 [Releases](https://github.com/guidoxie/pluck/releases) 选择版本，在 **Assets**（发布文件）中下载 **Source code (zip)** 并解压。在终端进入包含 `package.json` 的项目根目录，运行以下命令。
+### 环境准备
+
+1. 在搭载 Apple 芯片的 Mac 上安装 Bun、Rust 和 Xcode 命令行工具。
+2. 从 [Releases](https://github.com/guidoxie/pluck/releases) 选择版本，在 **Assets**（发布文件）中下载 **Source code (zip)** 并解压。已克隆仓库可跳过这一步。
+3. 在终端进入包含 `package.json` 的项目根目录，安装依赖。
+
+   ```sh
+   bun install --frozen-lockfile
+   ```
+
+安装依赖后，任选下面一种方式即可。
+
+### 开发运行
+
+启动完整的桌面应用，调试菜单栏、快捷键和划词功能。
 
 ```sh
-bun install --frozen-lockfile
+bun run tauri dev
+```
+
+### 构建 DMG 安装包
+
+完成[环境准备](#环境准备)后即可直接打包，无需启动开发服务。
+
+```sh
 bun run tauri build --bundles app dmg
 ```
 
-这条构建命令会同时生成应用和安装包。以 v0.1.0 为例，两个文件的位置如下。
-
-| 文件 | 路径 |
+| 构建产物 | 路径（以 v0.1.0 为例） |
 | --- | --- |
 | DMG 安装包 | `src-tauri/target/release/bundle/dmg/Pluck_0.1.0_aarch64.dmg` |
 | 应用包 | `src-tauri/target/release/bundle/macos/Pluck.app` |
@@ -152,20 +171,13 @@ bun run tauri build --bundles app dmg
 
 默认构建使用本地临时签名，供本机使用。对外分发需另行配置开发者签名和 Apple 公证。
 
-## 从源码运行
+### 其他常用命令
 
-如果你是开发者，希望自行构建或参与开发，在 Mac 上安装 Bun、Rust 和 Xcode 命令行工具后，在项目根目录运行：
-
-```sh
-bun install --frozen-lockfile
-bun run tauri dev
-```
-
-常用命令：
-
-- `bun run tauri build --bundles app`：仅生成 `Pluck.app`。
-- `bun run check`：运行前后端静态检查、单元测试和前端构建。
-- `bun run dev`：仅启动前端页面预览（菜单栏、快捷键和划词功能需要完整的桌面运行时）。
+| 命令 | 用途 |
+| --- | --- |
+| `bun run dev` | 仅预览前端页面 |
+| `bun run check` | 运行前后端静态检查、单元测试和前端构建 |
+| `bun run tauri build --bundles app` | 仅生成 `Pluck.app` |
 
 更多技术细节见[项目架构](docs/architecture.md)、[术语表](GLOSSARY.md)和[卡片追问上下文设计](docs/adr/0005-in-memory-replay-for-card-follow-up.md)。
 
