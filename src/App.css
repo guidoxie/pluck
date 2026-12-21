@@ -65,15 +65,22 @@ button {
 }
 
 button:disabled,
-input:disabled {
+input:disabled,
+textarea:disabled {
   cursor: default;
   opacity: 0.55;
 }
 
 button:focus-visible,
-input:focus-visible {
+input:focus-visible,
+textarea:not(.composer-input):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+.composer-input:focus,
+.composer-input:focus-visible {
+  outline: none;
 }
 
 .brand-mark {

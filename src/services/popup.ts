@@ -6,6 +6,10 @@ import { errorMessage, isRecord } from "./desktop";
 
 export const startStream = (requestId: string, selectionId: string) =>
   invoke<void>("start_action", { requestId, selectionId });
+export const followUpStream = (requestId: string, selectionId: string, question: string) =>
+  invoke<void>("follow_up", { requestId, selectionId, question });
+export const retryLastStream = (requestId: string, selectionId: string) =>
+  invoke<void>("retry_last", { requestId, selectionId });
 export const cancelStream = (requestId: string) => invoke<void>("cancel_action", { requestId });
 export const copyResult = (text: string) => invoke<void>("copy_result", { text });
 export const setPinned = (pinned: boolean) => invoke<void>("set_popup_pinned", { pinned });

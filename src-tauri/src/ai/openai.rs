@@ -1,4 +1,4 @@
-use super::{AiError, TIMEOUT, sse::Decoder};
+use super::{AiError, Message, Role, TIMEOUT, sse::Decoder};
 use reqwest::{Client, Url, redirect::Policy};
 use serde_json::json;
 use std::{net::IpAddr, time::Duration};
@@ -42,7 +42,7 @@ pub(super) async fn stream(
     model: &str,
     api_key: Option<&str>,
     system_prompt: &str,
-    text: &str,
+    messages: &[Message],
     emit: &mut impl FnMut(&str),
 ) -> Result<(), AiError> {
     let url = chat_url(base_url)?;
@@ -53,6 +53,15 @@ pub(super) async fn stream(
     if url.scheme() == "http" {
         builder = builder.no_proxy();
     }
+    let mut payload_messages = Vec::with_capacity(messages.len() + 1);
+    payload_messages.push(json!({"role": "system", "content": system_prompt}));
+    for message in messages {
+        let role = match message.role {
+            Role::User => "user",
+            Role::Assistant => "assistant",
+        };
+        payload_messages.push(json!({"role": role, "content": message.content}));
+    }
     let mut request = builder
         .build()?
         .post(url)
@@ -60,10 +69,7 @@ pub(super) async fn stream(
         .json(&json!({
             "model": model,
             "stream": true,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": text}
-            ]
+            "messages": payload_messages,
         }));
     if let Some(key) = api_key.filter(|key| !key.is_empty()) {
         request = request.bearer_auth(key);
@@ -185,6 +191,43 @@ mod tests {
         assert_eq!(body["stream"], true);
         assert_eq!(body["model"], "demo");
         assert_eq!(output.into_inner().unwrap(), "你好");
+    }
+
+    #[tokio::test]
+    async fn posts_multi_turn_follow_up_messages_in_order() {
+        let (provider, server) = mock_service(concat!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"因为语境\"}}]}\n\n",
+            "data: [DONE]\n\n"
+        ))
+        .await;
+        let messages = vec![
+            Message::user("hello"),
+            Message::assistant("你好"),
+            Message::user("为什么？"),
+        ];
+        let output = Mutex::new(String::new());
+        crate::ai::run_messages(
+            provider,
+            "Follow up",
+            &messages,
+            CancellationToken::new(),
+            |s| output.lock().unwrap().push_str(s),
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        let (_, body) = server.await.unwrap();
+        assert_eq!(
+            body["messages"],
+            json!([
+                {"role": "system", "content": "Follow up"},
+                {"role": "user", "content": "hello"},
+                {"role": "assistant", "content": "你好"},
+                {"role": "user", "content": "为什么？"},
+            ])
+        );
+        assert_eq!(output.into_inner().unwrap(), "因为语境");
     }
 
     #[tokio::test]

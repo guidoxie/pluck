@@ -9,3 +9,5 @@
 划词可能包含敏感内容。Pluck 只接入能限制工具并明确关闭本机会话保存的智能体，每次划词和试运行都独立处理。允许任意启动参数会让用户无意间覆盖这些限制，因此每种智能体只开放受支持的模型和推理强度选项。
 
 首批接入 Codex、Claude Code 和 Pi。[Antigravity 的非交互模式](https://antigravity.google/docs/cli/headless/)默认发起新会话，但支持按标识恢复。未确认关闭本机会话保存的方式前，暂不接入。
+
+> 后续变更：关于接入不支持关闭会话保存的智能体与结果卡片多轮追问的边界调整，见 [ADR 0004](0004-best-effort-cleanup-for-persistent-agents.md) 与 [ADR 0005](0005-in-memory-replay-for-card-follow-up.md)。

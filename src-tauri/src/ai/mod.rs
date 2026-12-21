@@ -1,3 +1,5 @@
+mod agy;
+mod agy_stream;
 mod claude;
 mod claude_stream;
 mod cli;
@@ -6,13 +8,16 @@ mod codex_stream;
 mod openai;
 mod pi;
 mod pi_stream;
+mod prompt;
 mod sse;
 
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
+pub use agy::{SessionBag as AgySessionBag, cleanup as cleanup_agy};
 pub use cli::Agent;
 pub use openai::chat_url;
+pub use prompt::{FOLLOW_UP_SYSTEM_PROMPT, Message, Role, TurnRecord, build_follow_up_messages};
 
 const TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_FRAME_BYTES: usize = 1024 * 1024;
@@ -59,12 +64,25 @@ pub enum AiError {
     Empty,
 }
 
+#[cfg(test)]
 pub async fn run(
     provider: Provider,
     system_prompt: &str,
     text: &str,
     cancel: CancellationToken,
     emit: impl Fn(&str) + Send + Sync,
+) -> Result<(), AiError> {
+    let messages = [Message::user(text)];
+    run_messages(provider, system_prompt, &messages, cancel, emit, |_, _| {}).await
+}
+
+pub async fn run_messages(
+    provider: Provider,
+    system_prompt: &str,
+    messages: &[Message],
+    cancel: CancellationToken,
+    emit: impl Fn(&str) + Send + Sync,
+    on_session: impl Fn(&str, &str) + Send + Sync,
 ) -> Result<(), AiError> {
     if cancel.is_cancelled() {
         return Ok(());
@@ -83,10 +101,14 @@ pub async fn run(
             model,
             effort,
         } => {
+            let bin = command.clone();
+            let mut session = |id: &str| on_session(&bin, id);
             let process = kind
                 .prepare(command, model, effort, system_prompt.to_owned())
                 .await?;
-            process.stream(text, &cancel, &mut forward).await?;
+            process
+                .stream(system_prompt, messages, &cancel, &mut forward, &mut session)
+                .await?;
         }
         Provider::OpenAi {
             base_url,
@@ -96,7 +118,7 @@ pub async fn run(
             tokio::select! {
                 biased;
                 _ = cancel.cancelled() => return Ok(()),
-                result = openai::stream(&base_url, &model, api_key.as_deref(), system_prompt, text, &mut forward) => result?,
+                result = openai::stream(&base_url, &model, api_key.as_deref(), system_prompt, messages, &mut forward) => result?,
             }
         }
     }

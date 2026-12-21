@@ -129,3 +129,81 @@ async fn agent_executables_receive_literal_input_and_return_only_the_answer() {
         assert!(!args.contains("forbidden"));
     }
 }
+
+#[tokio::test]
+async fn agy_sends_stream_json_captures_session_and_rejects_tool_steps() {
+    let root = tempfile::tempdir().unwrap();
+    let bin = root.path().join("mock-agy");
+    fs::write(&bin, FIXTURE).unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(
+        bin.with_extension("response"),
+        concat!(
+            r#"{"event":"init","conversation_id":"61692dbb-a598-427f-b607-6350133839ca","init":{}}"#,
+            "\n",
+            r#"{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"你"}}"#,
+            "\n",
+            r#"{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"好"}}"#,
+            "\n",
+            r#"{"event":"result","result":{"conversation_id":"61692dbb-a598-427f-b607-6350133839ca","status":"SUCCESS","response":"你好"}}"#,
+            "\n",
+        ),
+    )
+    .unwrap();
+
+    let mut service = test_provider("agy-test");
+    service.kind = ProviderKind::Agy;
+    service.command = bin.to_str().unwrap().into();
+    service.model = "gemini-4-neon".into();
+    service.effort = "high".into();
+    let mut settings = Settings::default();
+    settings.providers.push(service);
+
+    let output = Mutex::new(String::new());
+    let sessions = Mutex::new(Vec::new());
+    ai::run_messages(
+        settings.provider(Some("agy-test")).unwrap(),
+        "翻译为中文",
+        &[ai::Message::user("hello\n$(echo forbidden)")],
+        CancellationToken::new(),
+        |text| output.lock().unwrap().push_str(text),
+        |cmd, id| {
+            sessions
+                .lock()
+                .unwrap()
+                .push((cmd.to_owned(), id.to_owned()))
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(output.into_inner().unwrap(), "你好");
+    assert_eq!(
+        sessions.into_inner().unwrap(),
+        vec![(
+            bin.to_str().unwrap().to_owned(),
+            "61692dbb-a598-427f-b607-6350133839ca".to_owned()
+        )]
+    );
+    let stdin_json: serde_json::Value = serde_json::from_str(
+        fs::read_to_string(bin.with_extension("input"))
+            .unwrap()
+            .trim(),
+    )
+    .unwrap();
+    assert_eq!(stdin_json["event"], "user");
+    let content = stdin_json["message"]["content"].as_str().unwrap();
+    assert!(content.contains("翻译为中文"));
+    assert!(content.contains("hello\n$(echo forbidden)"));
+    let args = fs::read_to_string(bin.with_extension("args")).unwrap();
+    for flag in [
+        "--sandbox",
+        "--disable-slash-commands",
+        "--settings",
+        "gemini-4-neon",
+        "high",
+    ] {
+        assert!(args.contains(flag), "missing {flag}");
+    }
+    assert!(!args.contains("forbidden"));
+}

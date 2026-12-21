@@ -3,13 +3,14 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { errorMessage, isRecord } from "./desktop";
 
-export const agentKinds = ["codex", "claude", "pi"] as const;
+export const agentKinds = ["codex", "claude", "pi", "agy"] as const;
 export type AgentKind = (typeof agentKinds)[number];
 
 export const agentNames: Record<AgentKind, string> = {
   codex: "Codex",
   claude: "Claude Code",
   pi: "Pi",
+  agy: "Antigravity",
 };
 
 export interface DetectedAgent {
@@ -41,10 +42,11 @@ export function isEffort(kind: ProviderConfig["kind"], value: unknown): value is
   if (kind === "openai-compatible") return false;
   switch (value) {
     case "none":
+      return kind === "codex" || kind === "agy";
     case "ultra":
       return kind === "codex";
     case "minimal":
-      return kind !== "claude";
+      return kind === "codex" || kind === "pi";
     case "off":
       return kind === "pi";
     default:

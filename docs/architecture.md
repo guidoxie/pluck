@@ -55,7 +55,7 @@
 2. **`popup`（结果卡片）**
    - 形态：透明无边框窗口，初始尺寸 440 × 340，最小尺寸 360 × 240。拖动标题栏移动窗口，拖动边缘或四角调整大小。复用窗口时沿用上次尺寸，换到较小的屏幕时按可用区域缩小。
    - 内容：AI 结果与试运行共用 Markdown 渲染器，表格过宽时独立横向滚动。链接与图片不激活，原始 HTML 不执行。复制时保留模型返回的原文。
-   - 行为：一次只展示一个动作的结果，换动作需重新划词。AI 动作流式显示 Markdown，本地工具动作显示文本。支持钉住、复制和重新执行当前动作，生成期间可停止。未钉住时点击外部自动隐藏。后续支持收藏。
+   - 行为：AI 动作流式显示 Markdown，本地工具动作显示文本。AI 动作回答完成后在底部显示简洁的追问输入框，支持在同一张卡片中连续追问并由 Rust 内存维护上下文（见 [ADR 0005](adr/0005-in-memory-replay-for-card-follow-up.md)）；生成期间不显示输入框仅提供停止按钮，本地工具动作与试运行不支持追问。发出追问或输入追问文字时卡片自动转为钉住；`Esc` 依次执行停止生成、退出输入聚焦、关闭卡片。选区原文默认折叠为单行可展开，每条回复下方提供简洁的复制与（末轮）重试图标按钮。未钉住时点击外部自动隐藏。后续支持收藏。
 3. **`settings`（主设置窗口）**
    - 形态：标准 macOS 窗口，默认隐藏；通过菜单栏托盘打开。M2 的「动作」列表统一管理预置动作和自定义动作。
    - 行为：点左上角关闭按钮时拦截 `CloseRequested`，**仅隐藏窗口，不退出应用进程**。
@@ -79,7 +79,7 @@ Rust 直接管理应用数据目录下的 `settings.json`，沿用 `actions-v2` 
 
 1. 按下快捷键时，取消上次请求并清空旧结果，包括已钉住的结果。先检查前台应用是否在黑名单中，命中时不读取选区、不模拟复制。
 2. 通过辅助功能读取选区，必要时沿用第 6 节的剪贴板兜底。明确为空时停止。读取到文字后，所有应用统一显示动作浮条，不展示原文或选区确认提示。此时不请求模型，也不运行脚本。
-3. 用户点击动作后，浮条收起，结果卡片展示该动作的输出。要换动作，需对选区再次按 `Option+D`。M2 不支持模型自行调用工具或串联多个动作。
+3. 用户点击动作后，浮条收起，结果卡片展示该动作的输出。AI 动作完成后可在卡片底部继续追问同一模型服务；要换动作，需对选区再次按 `Option+D`。仍不支持模型自行调用工具或串联多个动作。
 
 获得辅助功能权限后，无需先保存模型配置即可划词并使用本地工具。用户选择 AI 动作后才检查对应模型服务。未配置时引导用户打开设置，配置完成后需重新划词，不补发原文。
 
@@ -98,7 +98,7 @@ Rust 直接管理应用数据目录下的 `settings.json`，沿用 `actions-v2` 
 - 每次布局使用独立的 `interaction` 通道。主条悬停目标变化时发送 `{ kind: "hover", index }`，索引按按钮顺序从零开始，移出为 `null`。在菜单内移动时发送相对菜单左上角的 `{ kind: "menuHover", x, y }`。前端在菜单定位、指针移动和滚动时查找指针下的可用菜单项。展开状态只表示菜单可见，指针移出「…」就取消其悬停背景。拖动开始时发送 `{ kind: "drag" }`，前端立即收起菜单，系统拖动结束后再缩小透明窗口。重新布局或隐藏时释放旧通道。
 - `disable_source_app({ selectionId })` 只使用读取选区时保存的应用标识，追加到黑名单后以 `pluck:app-disabled` 通知设置窗口。
 - `choose_action({ selectionId, actionId })` 校验划词序号、非空原文和动作启用状态。用户只能选择一次。关闭浮条会使本次选择失效，`pluck:toolbar-hidden` 清空界面。
-- Rust 将 `pluck:selection` 定向发送给 `popup`，内容为 `{ selectionId, actionId, label, kind, text, sourceApp }`。卡片只用 `start_action({ selectionId, requestId })` 开始或重试已选动作，原文和可执行配置均由 Rust 持有。
+- Rust 将 `pluck:selection` 定向发送给 `popup`，内容为 `{ selectionId, actionId, label, kind, text, sourceApp }`。卡片用 `start_action({ selectionId, requestId })` 执行首轮动作，用 `follow_up({ selectionId, requestId, question })` 发起追问，用 `retry_last({ selectionId, requestId })` 重试最后一轮。原文、可执行配置与已完成问答历史均由 Rust 在内存中持有；追问中途停止或报错的轮次可重试，但若改发新追问则不带入后续上下文。
 - 缺少模型服务时，`pluck:provider-needed` 携带 `{ actionId }` 打开设置。默认服务缺失时值为 `null`，指定服务失效时定位到对应动作。保存配置后取消旧任务，使之前的选区失效。
 - 设置窗口用 `reserve_trial` 同步登记试运行，再调用 `test_action`，通过 `cancel_test_action` 停止。停止失败后保留请求标识，可重试停止或等待原任务完成。试运行与结果卡片的请求独立取消。
 - 仅 `popup` 可调用 `resize_popup`。前端按帧合并拖动，提交抓取边缘、初始尺寸与屏幕坐标位移。Rust 在主线程按窗口最小尺寸和当前屏幕工作区限制变化，一次更新位置与尺寸，保持拖动边的对侧不动。
@@ -125,25 +125,25 @@ Rust 直接管理应用数据目录下的 `settings.json`，沿用 `actions-v2` 
 ### 支持两类 Provider（可按 AI 动作分别绑定）
 
 1. **`openai-compatible`（HTTP API）**：兼容 OpenAI / DeepSeek / 豆包 / 本地 Ollama（`http://127.0.0.1:11434/v1`）等，走 Rust 侧 `reqwest` SSE 流式解析，无 CORS 问题。
-2. **智能体**：使用 `tokio::process::Command` 直接启动已登录的 Codex（`codex`）、Claude Code（`claude`）或 Pi（`pi`）。每次独立处理文字，限制工具并关闭本机会话保存。各自解析输出，只向结果卡片发送回答正文。
+2. **智能体**：使用 `tokio::process::Command` 直接启动已登录的 Codex（`codex`）、Claude Code（`claude`）、Pi（`pi`）或 Antigravity（`agy`）。限制工具并优先关闭本机会话保存；对无关闭开关的 `agy` 在对话或试运行结束时尽力用官方命令清理会话（见 [ADR 0004](adr/0004-best-effort-cleanup-for-persistent-agents.md)）。各自解析输出，只向结果卡片发送回答正文。
 
 M2 支持同时保存多套有名称的模型服务，包括多套使用相同接口的配置。服务不区分翻译、总结等用途。各套配置独立保存地址和模型名，密钥按服务分别存入钥匙串并[校验服务地址](adr/0001-bind-key-to-service.md)。
 
 创建 AI 动作只需填写名称和系统提示词。用户可按名称指定服务，未指定时跟随默认模型服务。指定的服务失效时提示重新选择，不自动改发其他服务。
 
-选区原文作为独立的用户消息传入，系统提示词不做 `{{text}}` 插值。OpenAI 兼容接口分别使用 `system` 和 `user` 消息，智能体从标准输入接收原文。系统提示词独立传递，原文前不再追加固定的翻译指令。
+选区原文作为独立的用户消息传入，系统提示词不做 `{{text}}` 插值。OpenAI 兼容接口使用 `system` 与多轮 `user`/`assistant` 消息；Codex、Claude Code、Pi 独立传递系统提示词并从标准输入接收原文或追问上下文；Antigravity 通过 `stream-json` 标准输入发送包含指令与上下文的 `user` 事件。追问时系统提示词切换为 Pluck 内置的追问提示词，原动作指令与选区原文保留在上下文首轮中。
 
 例如，默认服务是「本机模型」，「翻译」跟随默认服务，「总结」固定使用「云端模型」。更换默认服务只影响翻译。删除「云端模型」后，总结动作会提示重新选择服务，原文不会转交本机模型。
 
 ### 智能体检测与配置
 
-「模型服务」保留左侧服务列表和右侧编辑区。点击「添加智能体」时，只有设置窗口可调用 `detect_agents`，返回三项 `{ kind, path }`，未找到时 `path` 为 `null`。Rust 检查文件及可执行权限，不启动智能体、不验证登录、不读取选区。下拉列表优先显示检测到的智能体，支持为未检测到的智能体手动指定路径。
+「模型服务」保留左侧服务列表和右侧编辑区。点击「添加智能体」时，只有设置窗口可调用 `detect_agents`，返回四项 `{ kind, path }`，未找到时 `path` 为 `null`。Rust 检查文件及可执行权限，不启动智能体、不验证登录、不读取选区。下拉列表优先显示检测到的智能体，支持为未检测到的智能体手动指定路径。
 
 检测、模型目录查询、试运行和划词共用执行路径解析规则。绝对路径只指向指定文件。自动查找 `codex` 时，独立安装的命令优先于 ChatGPT 内置版，即使后者在继承的 `PATH` 中排在前面。找不到独立版时，依次检查 `PATH` 中的内置版、`/Applications/ChatGPT.app` 和 `~/Applications/ChatGPT.app`。此规则仅用于定位 Codex，启动或调用失败时不切换版本重试。
 
 选中智能体才创建模型服务草稿，预填唯一名称和命令名。模型与推理强度 `effort` 均可选，空字符串表示跟随智能体。旧配置缺少该字段时按空字符串处理，原有 Claude 服务标识、路径、模型及动作关联不变。服务类型保存后固定，重复添加同一智能体会得到新的服务标识。详见[智能体与模型服务的关系](adr/0003-bind-actions-to-services-not-cli-detection.md)。
 
-进入智能体编辑区或手动刷新时，设置窗口调用 `list_agent_models({ requestId, kind, command })`。命令只接受对应的预设命令名或已保存的同类智能体绝对路径。Rust 在临时目录中运行 `codex debug models --bundled`、Claude Code 的 `initialize` 控制请求或 Pi 的离线 `get_available_models` 请求，不发送用户消息。只返回 `{ id, name, efforts }` 列表，不下发原始响应或将目录写入设置。查询独立于试运行，切换服务时用 `cancel_agent_models({ requestId })` 取消，超时或取消时终止进程组并回收子进程。
+进入智能体编辑区或手动刷新时，设置窗口调用 `list_agent_models({ requestId, kind, command })`。命令只接受对应的预设命令名或已保存的同类智能体绝对路径。Rust 在临时目录中运行 `codex debug models --bundled`、Claude Code 的 `initialize` 控制请求、Pi 的离线 `get_available_models` 请求或 `agy models`（按基础模型归类推理强度变体），不发送用户消息。只返回 `{ id, name, efforts }` 列表，不下发原始响应或将目录写入设置。查询独立于试运行，切换服务时用 `cancel_agent_models({ requestId })` 取消，超时或取消时终止进程组并回收子进程。
 
 `efforts` 为 `null` 时表示档位未知，空数组表示不支持调节。选择已知模型时只显示它支持的档位，已有强度不兼容时恢复默认。手填未知模型仍可使用通用档位。刷新失败不改写草稿，当前服务可继续使用上次成功读取的目录。两端按智能体校验可选强度，避免将任意参数传入命令。
 
@@ -154,6 +154,7 @@ M2 支持同时保存多套有名称的模型服务，包括多套使用相同�
 | Codex | [`exec --ephemeral --ignore-user-config`](https://developers.openai.com/codex/noninteractive/)，关闭命令执行、网页搜索、插件等功能，使用只读沙箱并拒绝提权。跳过用户 `config.toml`，包括其中的服务地址和模型设置。 | 通过 [`developer_instructions`](https://developers.openai.com/codex/config-reference/) 和 `model_reasoning_effort` 传入配置，解析 `--json` 事件，等 `turn.completed` 后显示最终答案。 |
 | Claude Code | `--safe-mode --tools "" --no-session-persistence` | 使用 `--system-prompt` 和 `--effort`，从 `stream-json` 提取正文增量，只有最终结果时一次显示。 |
 | Pi | `--no-session --no-tools --no-mcp`，关闭扩展、技能、提示模板和项目上下文。 | 使用 `--system-prompt` 和 `--thinking`，从 `--mode json` 提取正文增量，核对最终消息并等待 `agent_settled`。 |
+| Antigravity | `--sandbox --disable-slash-commands`，通过仅本次生效的 `--settings` 显式拒绝文件/命令/网页/MCP 权限，检测到工具或子智能体步骤立即中止。对话或试运行结束时尽力执行 `agy conversations clean -y <id>` 清理 Pluck 创建的会话。 | 使用 `--input-format stream-json --output-format stream-json` 与可选 `--model` / `--effort`，通过标准输入传入指令与上下文，提取 `agent_response` 增量并在无增量时回退 `result.response`。 |
 
 ### 本地 CLI 模式避坑约束
 

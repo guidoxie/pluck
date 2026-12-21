@@ -73,6 +73,8 @@ pub fn run() {
             commands::context::disable_source_app,
             toolbar::hide_toolbar,
             execution::start_action,
+            execution::follow_up,
+            execution::retry_last,
             execution::cancel_action,
             execution::reserve_trial,
             execution::test_action,

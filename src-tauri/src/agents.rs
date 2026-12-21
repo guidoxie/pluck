@@ -12,10 +12,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const PRESETS: [(ProviderKind, &str); 3] = [
+const PRESETS: [(ProviderKind, &str); 4] = [
     (ProviderKind::Codex, "codex"),
     (ProviderKind::Claude, "claude"),
     (ProviderKind::Pi, "pi"),
+    (ProviderKind::Agy, "agy"),
 ];
 const SYSTEM_PATH: &str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin";
 const CHATGPT_CODEX: &str =
@@ -37,7 +38,8 @@ pub fn valid_effort(kind: ProviderKind, value: &str) -> bool {
     match value {
         "" => true,
         "low" | "medium" | "high" | "xhigh" | "max" => kind != ProviderKind::OpenAi,
-        "none" | "ultra" => kind == ProviderKind::Codex,
+        "none" => matches!(kind, ProviderKind::Codex | ProviderKind::Agy),
+        "ultra" => kind == ProviderKind::Codex,
         "minimal" => matches!(kind, ProviderKind::Codex | ProviderKind::Pi),
         "off" => kind == ProviderKind::Pi,
         _ => false,
@@ -120,11 +122,11 @@ pub fn resolve(command: &str) -> Option<PathBuf> {
     resolve_in(command, &command_path(), &application_dirs())
 }
 
-pub fn detect() -> [DetectedAgent; 3] {
+pub fn detect() -> [DetectedAgent; PRESETS.len()] {
     detect_in(&command_path(), &application_dirs())
 }
 
-fn detect_in(search: &OsStr, applications: &[PathBuf]) -> [DetectedAgent; 3] {
+fn detect_in(search: &OsStr, applications: &[PathBuf]) -> [DetectedAgent; PRESETS.len()] {
     PRESETS.map(|(kind, command)| DetectedAgent {
         kind,
         path: resolve_in(command, search, applications)
@@ -224,6 +226,7 @@ mod tests {
         make_executable(&second.join("codex"));
         make_executable(&second.join("claude"));
         make_executable(&second.join("agy"));
+        make_executable(&second.join("gemini"));
         symlink(second.join("claude"), first.join("claude")).unwrap();
 
         let detected = serde_json::to_value(detect_in(&path, &[])).unwrap();
@@ -232,10 +235,11 @@ mod tests {
             serde_json::json!([
                 {"kind": "codex", "path": second.join("codex")},
                 {"kind": "claude", "path": first.join("claude")},
-                {"kind": "pi", "path": null}
+                {"kind": "pi", "path": null},
+                {"kind": "agy", "path": second.join("agy")}
             ])
         );
-        for invalid in ["agy", "./codex", "codex --print", ""] {
+        for invalid in ["gemini", "./codex", "codex --print", ""] {
             assert_eq!(resolve_in(invalid, &path, &[]), None);
         }
         // An unavailable override must not fall through to the other codex.

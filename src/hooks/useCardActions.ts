@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, openSettings } from "../services/desktop";
 import { copyResult, hidePopup, setPinned } from "../services/popup";
-import { useTranslation } from "../stores/translation";
+import { isWorking, lastTurn, useTranslation } from "../stores/translation";
 import { usePopupDrag } from "./usePopupDrag";
 
-type Action = "pin" | "hide" | "copy" | "settings";
-type Feedback = { state: "idle" | "busy" | "copied" } | { state: "error"; message: string };
+type Action = "pin" | "hide" | "settings";
+type Feedback = { state: "idle" | "busy" } | { state: "error"; message: string };
 
 async function togglePin() {
   const pinned = !useTranslation.getState().pinned;
   await setPinned(pinned);
   if (useTranslation.getState().stage.status !== "idle") {
-    useTranslation.setState({ pinned });
+    useTranslation.setState({ pinned, pinError: null });
   }
 }
 
@@ -19,11 +19,11 @@ const actions = {
   hide: hidePopup,
   pin: togglePin,
   settings: openSettings,
-  copy: () => copyResult(useTranslation.getState().content),
 };
 
 export function useCardActions() {
   const [feedback, setFeedback] = useState<Feedback>({ state: "idle" });
+  const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
   const startDrag = usePopupDrag((error) =>
     setFeedback({ state: "error", message: errorMessage(error) }),
   );
@@ -31,7 +31,16 @@ export function useCardActions() {
     setFeedback({ state: "busy" });
     try {
       await actions[action]();
-      setFeedback({ state: action === "copy" ? "copied" : "idle" });
+      setFeedback({ state: "idle" });
+    } catch (error) {
+      setFeedback({ state: "error", message: errorMessage(error) });
+    }
+  }, []);
+
+  const copyTurn = useCallback(async (turnId: string, text: string) => {
+    try {
+      await copyResult(text);
+      setCopiedTurnId(turnId);
     } catch (error) {
       setFeedback({ state: "error", message: errorMessage(error) });
     }
@@ -39,17 +48,32 @@ export function useCardActions() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") void perform("hide");
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
+      const { stage, stop } = useTranslation.getState();
+      if (isWorking(stage)) {
+        event.preventDefault();
+        if (stage.status === "active" && lastTurn(stage.turns)?.status === "streaming") {
+          void stop();
+        }
+        return;
+      }
+      const active = document.activeElement;
+      if (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) {
+        event.preventDefault();
+        active.blur();
+        return;
+      }
+      void perform("hide");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [perform]);
 
   useEffect(() => {
-    if (feedback.state !== "copied") return;
-    const timeout = window.setTimeout(() => setFeedback({ state: "idle" }), 1500);
+    if (!copiedTurnId) return;
+    const timeout = window.setTimeout(() => setCopiedTurnId(null), 1500);
     return () => window.clearTimeout(timeout);
-  }, [feedback.state]);
+  }, [copiedTurnId]);
 
-  return { feedback, perform, startDrag };
+  return { feedback, copiedTurnId, perform, copyTurn, startDrag };
 }

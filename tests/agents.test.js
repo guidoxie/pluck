@@ -21,6 +21,7 @@ const detected = [
   { kind: "codex", path: "/usr/local/bin/codex" },
   { kind: "claude", path: "/Applications/Personal Tools/claude" },
   { kind: "pi", path: null },
+  { kind: "agy", path: "/Users/test/.local/bin/agy" },
 ];
 
 test("detection only asks for supported executables and preserves missing results", async () => {
@@ -36,27 +37,29 @@ test("detection only asks for supported executables and preserves missing result
 test("detection rejects duplicate, incomplete or unrecognized responses", async () => {
   for (const record of [
     detected[0],
-    { kind: "agy", path: null },
+    { kind: "gemini", path: null },
     { kind: "pi", path: "pi" },
     { kind: "pi", path: 42 },
     null,
   ]) {
-    mockIPC(() => [detected[0], detected[1], record]);
+    mockIPC(() => [detected[0], detected[1], detected[3], record]);
     await expect(detectAgents()).rejects.toThrow();
   }
   mockIPC(() => detected.slice(1));
   await expect(detectAgents()).rejects.toThrow();
 });
 
-test("the picker keeps all three choices when detection is incomplete or fails", () => {
+test("the picker keeps all four choices when detection is incomplete or fails", () => {
   const render = (scan) => renderToStaticMarkup(createElement(AgentPicker, { scan }));
-  const ready = render({ state: "ready", agents: [detected[2], detected[0], detected[1]] });
-  expect(ready).toContain("已检测到 Codex、Claude Code");
-  expect(ready).toMatch(/已检测到.*Codex.*Claude Code.*手动指定路径.*Pi/);
-  expect(ready).not.toContain("agy");
+  const ready = render({
+    state: "ready",
+    agents: [detected[2], detected[0], detected[1], detected[3]],
+  });
+  expect(ready).toContain("已检测到 Codex、Claude Code、Antigravity");
+  expect(ready).toMatch(/已检测到.*Codex.*Claude Code.*Antigravity.*手动指定路径.*Pi/);
   const failed = render({ state: "error", message: "不可用" });
   expect(failed).toContain("重试");
-  expect(failed).toMatch(/手动指定路径.*Codex.*Claude Code.*Pi/);
+  expect(failed).toMatch(/手动指定路径.*Codex.*Claude Code.*Pi.*Antigravity/);
   expect(render({ state: "loading" })).toContain("正在检测");
 });
 
@@ -76,6 +79,7 @@ test("each service shows only the settings for its provider", () => {
     expect(form).not.toContain("接口密钥");
   }
   expect(render("codex")).toContain("config.toml");
+  expect(render("agy")).toContain("本地日志副本");
   const api = render("openai-compatible");
   expect(api).toContain("接口密钥");
   expect(api).not.toContain("推理强度");
@@ -86,6 +90,7 @@ test("adding an agent twice gives independent services with CLI defaults", () =>
     ["codex", "Codex"],
     ["claude", "Claude Code"],
     ["pi", "Pi"],
+    ["agy", "Antigravity"],
   ]) {
     const first = newProvider(kind, []);
     const second = newProvider(kind, [first]);
@@ -129,7 +134,7 @@ test("legacy Claude bindings survive adding agents, and agent settings never sen
   const edited = editProvider(draft, codex.id, { effort: "medium" });
   expect(prepareTrial(trial, edited, next).kind).toBe("blocked");
   expect(prepareTrial(action, edited, next).button).toContain(old.name);
-  for (const invalid of [{ effort: "extra" }, { kind: "agy" }, { kind: "openai-compatible" }]) {
+  for (const invalid of [{ effort: "extra" }, { kind: "gemini" }, { kind: "openai-compatible" }]) {
     mockIPC(() => ({ ...saved, providers: [{ ...codex, ...invalid }] }));
     await expect(getSettings()).rejects.toThrow();
   }

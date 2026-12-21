@@ -24,6 +24,7 @@ pub(super) fn parse(kind: ProviderKind, bytes: &[u8]) -> Result<Vec<AgentModel>,
         }
         ProviderKind::Claude => claude_models(text)?,
         ProviderKind::Pi => pi_models(text)?,
+        ProviderKind::Agy => agy_models(text)?,
         ProviderKind::OpenAi => return Err(INVALID),
     };
     let mut seen = HashSet::new();
@@ -166,6 +167,107 @@ fn pi_efforts(item: &Value) -> Option<Vec<String>> {
     Some(levels)
 }
 
+struct GroupedAgyModel {
+    id: String,
+    name: String,
+    efforts: Vec<String>,
+}
+
+fn agy_models(text: &str) -> Result<Vec<AgentModel>, &'static str> {
+    const ORDER: [&str; 6] = ["none", "low", "medium", "high", "xhigh", "max"];
+    let mut grouped: Vec<GroupedAgyModel> = Vec::new();
+    let mut found_row = false;
+
+    for line in text.lines() {
+        let Some((raw_id, raw_name)) = line.split_once('\t') else {
+            continue;
+        };
+        let id = raw_id.trim();
+        let name = raw_name.trim();
+        if !valid_id(id) {
+            continue;
+        }
+        found_row = true;
+        let clean_name =
+            if !name.is_empty() && !name.contains(char::is_control) && name.len() <= 512 {
+                name
+            } else {
+                id
+            };
+
+        if let Some((base_id, base_name, effort)) = split_agy_effort_variant(id, clean_name)
+            && valid_id(base_id)
+        {
+            if let Some(entry) = grouped.iter_mut().find(|entry| entry.id == base_id) {
+                if !entry.efforts.iter().any(|existing| existing == effort) {
+                    entry.efforts.push(effort.to_owned());
+                }
+            } else {
+                let display = if base_name.is_empty() {
+                    base_id.to_owned()
+                } else {
+                    base_name.to_owned()
+                };
+                grouped.push(GroupedAgyModel {
+                    id: base_id.to_owned(),
+                    name: display,
+                    efforts: vec![effort.to_owned()],
+                });
+            }
+        } else if !grouped.iter().any(|entry| entry.id == id) {
+            grouped.push(GroupedAgyModel {
+                id: id.to_owned(),
+                name: clean_name.to_owned(),
+                efforts: Vec::new(),
+            });
+        }
+    }
+
+    if !found_row {
+        return Err(INVALID);
+    }
+    Ok(grouped
+        .into_iter()
+        .map(|mut entry| {
+            entry.efforts.sort_by_key(|level| {
+                ORDER
+                    .iter()
+                    .position(|candidate| candidate == level)
+                    .unwrap_or(ORDER.len())
+            });
+            AgentModel {
+                id: entry.id,
+                name: entry.name,
+                efforts: Some(entry.efforts),
+            }
+        })
+        .collect())
+}
+
+fn split_agy_effort_variant<'a>(
+    id: &'a str,
+    name: &'a str,
+) -> Option<(&'a str, &'a str, &'static str)> {
+    // Check xhigh before high so "-xhigh" is never partially matched as "-high".
+    const LEVELS: [&str; 6] = ["xhigh", "none", "low", "medium", "high", "max"];
+    for level in LEVELS {
+        let suffix = format!("-{level}");
+        let Some(base_id) = id.strip_suffix(&suffix) else {
+            continue;
+        };
+        if base_id.is_empty() {
+            continue;
+        }
+        let open = name.rfind('(')?;
+        let close = name.ends_with(')').then_some(name.len() - 1)?;
+        let paren = name.get(open + 1..close)?;
+        if paren.eq_ignore_ascii_case(level) {
+            return Some((base_id, name[..open].trim_end(), level));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,9 +379,38 @@ mod tests {
     }
 
     #[test]
+    fn agy_groups_effort_variants_and_orders_levels() {
+        let text = concat!(
+            "Fetching available models...\n",
+            "gemini-4-neon-high\tGemini Neon (High)\n",
+            "gemini-4-neon-xhigh\tGemini Neon (XHigh)\n",
+            "gemini-4-neon-medium\tGemini Neon (Medium)\n",
+            "gemini-4-neon-low\tGemini Neon (Low)\n",
+            "gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n",
+            "claude-opus-5-5-high\tClaude Opus 5.5 (High)\n",
+            "claude-opus-5-5-low\tClaude Opus 5.5 (Low)\n",
+            "--bad\tIgnored\n",
+        );
+        let result = parse(ProviderKind::Agy, text.as_bytes()).unwrap();
+        assert_eq!(
+            json!(result),
+            json!([
+                {"id": "gemini-4-neon", "name": "Gemini Neon", "efforts": ["low", "medium", "high", "xhigh"]},
+                {"id": "gemini-pro-orchestrator-neon", "name": "Orchestrator (Neon)", "efforts": []},
+                {"id": "claude-opus-5-5", "name": "Claude Opus 5.5", "efforts": ["low", "high"]}
+            ])
+        );
+    }
+
+    #[test]
     fn empty_and_malformed_catalogs_never_expose_diagnostics() {
         assert_eq!(parse(ProviderKind::Codex, br#"{"models":[]}"#), Err(EMPTY));
-        for kind in [ProviderKind::Codex, ProviderKind::Claude, ProviderKind::Pi] {
+        for kind in [
+            ProviderKind::Codex,
+            ProviderKind::Claude,
+            ProviderKind::Pi,
+            ProviderKind::Agy,
+        ] {
             assert_eq!(parse(kind, b"private"), Err(INVALID));
             assert_eq!(parse(kind, b"\xff"), Err(INVALID));
         }

@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { TranslationText } from "../src/components/Markdown";
 import { subscribePopup } from "../src/services/popup";
 import { chooseAction, parseOffer, subscribeToolbar } from "../src/services/toolbar";
-import { useTranslation } from "../src/stores/translation";
+import { latestContent, useTranslation } from "../src/stores/translation";
 import { ActionBar } from "../src/windows/ToolbarWindow";
 
 const state = useTranslation.getState;
@@ -46,12 +46,12 @@ test("only the active subscription announces readiness and receives selections",
   const dispose = subscribePopup(state());
   await ready.promise;
   await emit("pluck:selection", selection);
-  const requestId = state().stage.requestId;
+  const requestId = state().stage.activeRequestId;
   await emit("pluck:stream-chunk", { requestId, delta: 42 });
   await emit("pluck:stream-chunk", { requestId, delta: "你好" });
-  expect(state().content).toBe("你好");
+  expect(latestContent(state().stage)).toBe("你好");
   await emit("pluck:popup-hidden");
-  expect(state().content).toBe("");
+  expect(latestContent(state().stage)).toBe("");
   expect(state().stage.status).toBe("idle");
   dispose();
   await emit("pluck:selection", selection);
@@ -119,21 +119,20 @@ test("the card can only retry the chosen action, never sending text or code back
   await ready.promise;
   const formatted = { ...selection, actionId: "json", label: "JSON 格式化", kind: "tool" };
   await emit("pluck:selection", formatted);
-  const stale = state().stage;
-  expect(starts).toEqual([{ requestId: stale.requestId, selectionId: "7" }]);
-  await emit("pluck:stream-error", { requestId: stale.requestId, message: "error" });
-  const failed = state().stage;
-  state().submit(failed);
-  state().submit(failed);
-  const retry = state().stage.requestId;
+  const firstId = state().stage.activeRequestId;
+  expect(starts).toEqual([{ requestId: firstId, selectionId: "7" }]);
+  await emit("pluck:stream-error", { requestId: firstId, message: "error" });
+  state().retryLast();
+  state().retryLast();
+  const retry = state().stage.activeRequestId;
   expect(starts).toHaveLength(2);
   expect(starts[1]).toEqual({ requestId: retry, selectionId: "7" });
-  await emit("pluck:stream-chunk", { requestId: stale.requestId, delta: "late" });
+  await emit("pluck:stream-chunk", { requestId: firstId, delta: "late" });
   await emit("pluck:stream-chunk", { requestId: retry, delta: "  **bold** <b>Text</b>" });
   await emit("pluck:stream-done", { requestId: retry });
-  expect(state().content).toBe("  **bold** <b>Text</b>");
+  expect(latestContent(state().stage)).toBe("  **bold** <b>Text</b>");
   await emit("pluck:popup-hidden");
-  state().submit(failed);
+  state().retryLast();
   expect(state().stage).toEqual({ status: "idle" });
   for (const payload of [
     { ...selection, kind: "other" },
@@ -152,23 +151,74 @@ test("late chunks and cancellation cannot overwrite a retry", async () => {
   const cancel = Promise.withResolvers();
   mockIPC((cmd) => (cmd === "cancel_action" ? cancel.promise : undefined));
   state().select(selection);
-  const first = state().stage.requestId;
+  const first = state().stage.activeRequestId;
   state().stream({ kind: "chunk", requestId: first, delta: "A" });
   const stopping = state().stop();
   state().stream({ kind: "chunk", requestId: first, delta: "late" });
-  expect(state().content).toBe("A");
+  expect(latestContent(state().stage)).toBe("A");
 
   state().select(selection);
-  const second = state().stage.requestId;
+  const second = state().stage.activeRequestId;
   state().stream({ kind: "chunk", requestId: second, delta: "B" });
   state().stream({ kind: "chunk", requestId: first, delta: "late" });
   state().stream({ kind: "done", requestId: first });
   cancel.resolve();
   await stopping;
-  expect(state().stage.status).toBe("streaming");
+  expect(state().stage.turns[0].status).toBe("streaming");
   state().stream({ kind: "done", requestId: second });
-  expect(state().stage.status).toBe("done");
-  expect(state().content).toBe("B");
+  expect(state().stage.turns[0].status).toBe("done");
+  expect(latestContent(state().stage)).toBe("B");
+});
+
+test("follow-up auto-pins AI cards, retries only the last turn, and skips tools", async () => {
+  const calls = [];
+  mockIPC((cmd, args) => {
+    calls.push([cmd, args]);
+  });
+  state().select(selection);
+  const firstId = state().stage.activeRequestId;
+  // Cannot follow up before initial turn finishes.
+  state().followUp("为什么？");
+  expect(calls.filter(([cmd]) => cmd === "follow_up")).toHaveLength(0);
+
+  state().stream({ kind: "chunk", requestId: firstId, delta: "你好" });
+  state().stream({ kind: "done", requestId: firstId });
+
+  state().setDraft("为什么？");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(state().pinned).toBe(true);
+  expect(calls.some(([cmd, args]) => cmd === "set_popup_pinned" && args.pinned === true)).toBe(
+    true,
+  );
+
+  state().followUp(" 为什么？ ");
+  expect(state().draft).toBe("");
+  const followId = state().stage.activeRequestId;
+  expect(calls.some(([cmd, args]) => cmd === "follow_up" && args.question === "为什么？")).toBe(
+    true,
+  );
+  state().stream({ kind: "chunk", requestId: followId, delta: "常见译法" });
+  state().stream({ kind: "done", requestId: followId });
+  expect(latestContent(state().stage)).toBe("常见译法");
+
+  state().retryLast();
+  const retryId = state().stage.activeRequestId;
+  expect(
+    calls.some(
+      ([cmd, args]) =>
+        cmd === "retry_last" && args.requestId === retryId && args.selectionId === "7",
+    ),
+  ).toBe(true);
+  expect(state().stage.turns).toHaveLength(2);
+  expect(state().stage.turns[1].question).toBe("为什么？");
+
+  // Local tools never allow follow-ups.
+  state().select({ ...selection, kind: "tool", actionId: "json" });
+  const toolId = state().stage.activeRequestId;
+  state().stream({ kind: "chunk", requestId: toolId, delta: "{}" });
+  state().stream({ kind: "done", requestId: toolId });
+  state().followUp("解释一下");
+  expect(state().stage.turns).toHaveLength(1);
 });
 
 test("translations render Markdown without active links, images or raw HTML", () => {

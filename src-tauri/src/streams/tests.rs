@@ -167,3 +167,117 @@ fn stopped_or_replaced_trial_cannot_start_late() {
     assert!(streams.trial_token("b").is_err());
     assert!(!streams.trial_token("c").unwrap().is_cancelled());
 }
+
+#[test]
+fn follow_up_is_rejected_for_tools_and_uncompleted_initial_turns_and_tracks_retry() {
+    let streams = Streams::default();
+    let mut pending = offer("tool-sel");
+    streams.offer(pending);
+    streams.choose("tool-sel", "format").unwrap();
+    let (_, _) = streams.begin("r1", "tool-sel").unwrap();
+    streams.commit_initial("r1", "tool-sel", "formatted".into());
+    assert!(streams.begin_follow_up("r2", "tool-sel", "why?").is_err());
+
+    pending = offer("ai-sel");
+    pending
+        .settings
+        .providers
+        .push(crate::config::ProviderConfig {
+            id: "p1".into(),
+            name: "Test".into(),
+            kind: crate::config::ProviderKind::Agy,
+            command: "agy".into(),
+            base_url: String::new(),
+            model: "gemini-4-neon".into(),
+            effort: "medium".into(),
+            has_api_key: false,
+        });
+    pending.settings.default_provider_id = Some("p1".into());
+    streams.offer(pending);
+    streams.choose("ai-sel", "summary").unwrap();
+
+    let (_, _) = streams.begin("t1", "ai-sel").unwrap();
+    assert!(streams.begin_follow_up("t2", "ai-sel", "detail?").is_err());
+    streams.commit_initial("t1", "ai-sel", "first summary".into());
+    streams.cancel("t1");
+
+    let follow = streams
+        .begin_follow_up("t2", "ai-sel", " detail? ")
+        .unwrap();
+    assert_eq!(follow.question, "detail?");
+    assert_eq!(follow.messages.len(), 3);
+    // Cancel before commit (simulates user clicking Stop): retry re-runs "detail?".
+    streams.cancel("t2");
+    let (_, _, plan) = streams.begin_retry("t3", "ai-sel").unwrap();
+    assert!(matches!(plan, RetryPlan::FollowUp { question, .. } if question == "detail?"));
+    streams.commit_follow_up("t3", "ai-sel", "detail?".into(), "more info".into());
+    streams.cancel("t3");
+
+    // Next follow-up includes the completed turn.
+    let follow2 = streams.begin_follow_up("t4", "ai-sel", "next?").unwrap();
+    assert_eq!(follow2.messages.len(), 5);
+}
+
+#[test]
+fn reset_from_a_non_tokio_thread_still_spawns_agy_cleanup() {
+    use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
+
+    let root = tempfile::tempdir().unwrap();
+    let bin = root.path().join("mock-agy-clean");
+    fs::write(&bin, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\n").unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let streams = Streams::default();
+    let mut pending = offer("agy-sel");
+    pending
+        .settings
+        .providers
+        .push(crate::config::ProviderConfig {
+            id: "p1".into(),
+            name: "Agy".into(),
+            kind: crate::config::ProviderKind::Agy,
+            command: bin.to_str().unwrap().into(),
+            base_url: String::new(),
+            model: String::new(),
+            effort: String::new(),
+            has_api_key: false,
+        });
+    pending.settings.default_provider_id = Some("p1".into());
+    streams.offer(pending);
+    streams.choose("agy-sel", "summary").unwrap();
+    streams.record_agy_session(
+        "agy-sel",
+        bin.to_str().unwrap(),
+        "61692dbb-a598-427f-b607-6350133839ca",
+    );
+
+    // Run reset() on a plain OS thread (simulating macOS main thread where Handle::try_current() is Err).
+    let tasks = streams.tasks.clone();
+    std::thread::spawn(move || {
+        assert!(tokio::runtime::Handle::try_current().is_err());
+        streams.reset();
+        streams.tasks.close();
+    })
+    .join()
+    .unwrap();
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), tasks.wait())
+            .await
+            .unwrap();
+    });
+    let args = fs::read_to_string(bin.with_extension("args")).unwrap();
+    assert_eq!(
+        args.lines().collect::<Vec<_>>(),
+        [
+            "conversations",
+            "clean",
+            "-y",
+            "61692dbb-a598-427f-b607-6350133839ca"
+        ]
+    );
+}

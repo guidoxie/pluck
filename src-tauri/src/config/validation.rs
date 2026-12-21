@@ -25,7 +25,7 @@ impl ProviderConfig {
             return Err(ConfigError::Invalid("模型名称不能包含控制字符。"));
         }
         match self.kind {
-            ProviderKind::Claude | ProviderKind::Codex | ProviderKind::Pi => {
+            ProviderKind::Claude | ProviderKind::Codex | ProviderKind::Pi | ProviderKind::Agy => {
                 if !agents::valid_command(self.kind, &self.command) {
                     return Err(ConfigError::Invalid(
                         "请填写对应智能体的命令名或可执行文件的绝对路径。",
@@ -153,14 +153,15 @@ mod tests {
             (ProviderKind::Claude, "claude"),
             (ProviderKind::Codex, "codex"),
             (ProviderKind::Pi, "pi"),
+            (ProviderKind::Agy, "agy"),
         ] {
             provider.kind = kind;
             provider.model.clear();
-            for invalid in ["claude --print", "./codex", "", "/bi\0n/claude", "agy"] {
+            for invalid in ["claude --print", "./codex", "", "/bi\0n/claude", "gemini"] {
                 provider.command = invalid.into();
                 assert!(provider.validate().is_err());
             }
-            for name in ["claude", "codex", "pi"] {
+            for name in ["claude", "codex", "pi", "agy"] {
                 provider.command = name.into();
                 assert_eq!(provider.validate().is_ok(), name == command);
             }
@@ -205,6 +206,15 @@ mod tests {
                 matches!(
                     effort,
                     "" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+                )
+            );
+            provider.kind = ProviderKind::Agy;
+            provider.command = "agy".into();
+            assert_eq!(
+                provider.validate().is_ok(),
+                matches!(
+                    effort,
+                    "" | "none" | "low" | "medium" | "high" | "xhigh" | "max"
                 )
             );
         }

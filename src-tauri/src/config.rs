@@ -39,6 +39,7 @@ pub enum ProviderKind {
     Claude,
     Codex,
     Pi,
+    Agy,
     #[serde(rename = "openai-compatible")]
     OpenAi,
 }
@@ -125,6 +126,7 @@ impl Settings {
             ProviderKind::Claude => ai::Agent::Claude,
             ProviderKind::Codex => ai::Agent::Codex,
             ProviderKind::Pi => ai::Agent::Pi,
+            ProviderKind::Agy => ai::Agent::Agy,
             ProviderKind::OpenAi => {
                 return Ok(ai::Provider::OpenAi {
                     base_url: provider.base_url.clone(),

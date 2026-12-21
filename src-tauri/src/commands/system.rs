@@ -19,7 +19,7 @@ pub async fn get_settings(window: WebviewWindow) -> Result<SavedSettings, String
 }
 
 #[tauri::command]
-pub async fn detect_agents(window: WebviewWindow) -> Result<[DetectedAgent; 3], String> {
+pub async fn detect_agents(window: WebviewWindow) -> Result<[DetectedAgent; 4], String> {
     super::require_window(&window, "settings")?;
     tokio::task::spawn_blocking(agents::detect)
         .await

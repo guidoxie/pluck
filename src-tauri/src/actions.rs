@@ -95,6 +95,7 @@ pub async fn run(
     text: &str,
     cancel: CancellationToken,
     emit: impl Fn(&str) + Send + Sync,
+    on_session: impl Fn(&str, &str) + Send + Sync,
 ) -> Result<(), String> {
     action.validate().map_err(|e| e.to_string())?;
     if text.trim().is_empty() {
@@ -108,9 +109,17 @@ pub async fn run(
             let service = config::provider(app, action.provider_id.clone())
                 .await
                 .map_err(|e| e.to_string())?;
-            ai::run(service, &action.system_prompt, text, cancel, emit)
-                .await
-                .map_err(|e| e.to_string())
+            let messages = [ai::Message::user(text)];
+            ai::run_messages(
+                service,
+                &action.system_prompt,
+                &messages,
+                cancel,
+                emit,
+                on_session,
+            )
+            .await
+            .map_err(|e| e.to_string())
         }
         ActionKind::Tool => {
             let output = tools::run(action.script.clone(), text.into(), cancel.clone())
@@ -122,4 +131,37 @@ pub async fn run(
             Ok(())
         }
     }
+}
+
+pub async fn follow_up(
+    app: AppHandle,
+    action: &Action,
+    messages: &[ai::Message],
+    cancel: CancellationToken,
+    emit: impl Fn(&str) + Send + Sync,
+    on_session: impl Fn(&str, &str) + Send + Sync,
+) -> Result<(), String> {
+    if action.kind != ActionKind::Ai {
+        return Err("本地工具动作不支持追问。".into());
+    }
+    action.validate().map_err(|e| e.to_string())?;
+    if messages.is_empty() {
+        return Err("请输入追问内容。".into());
+    }
+    if cancel.is_cancelled() {
+        return Err("已停止。".into());
+    }
+    let service = config::provider(app, action.provider_id.clone())
+        .await
+        .map_err(|e| e.to_string())?;
+    ai::run_messages(
+        service,
+        ai::FOLLOW_UP_SYSTEM_PROMPT,
+        messages,
+        cancel,
+        emit,
+        on_session,
+    )
+    .await
+    .map_err(|e| e.to_string())
 }

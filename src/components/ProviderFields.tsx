@@ -21,6 +21,13 @@ export function AgentNotice({ agent }: { agent?: AgentKind }) {
           <br />
         </>
       )}
+      {agent === "agy" && (
+        <>
+          Antigravity 会在本机写入会话记录；对话或试运行结束时 Pluck
+          会尝试清理，但仍可能留有本地日志副本。
+          <br />
+        </>
+      )}
       {agent
         ? "请先在终端登录，模型可用性以试运行为准。"
         : "检测仅查找本机命令。选择智能体后将启动它来读取模型列表。"}

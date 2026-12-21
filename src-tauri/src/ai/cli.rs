@@ -1,5 +1,6 @@
 use super::{
-    AiError, MAX_FRAME_BYTES, TIMEOUT, claude, claude_stream, codex, codex_stream, pi, pi_stream,
+    AiError, MAX_FRAME_BYTES, Message, TIMEOUT, agy, agy_stream, claude, claude_stream, codex,
+    codex_stream, pi, pi_stream, prompt,
 };
 use crate::{agents, macos};
 use std::{process::Stdio, time::Duration};
@@ -15,6 +16,7 @@ pub enum Agent {
     Claude,
     Codex,
     Pi,
+    Agy,
 }
 
 pub(super) struct Process {
@@ -30,6 +32,7 @@ impl Agent {
             Self::Claude => "Claude Code",
             Self::Codex => "Codex",
             Self::Pi => "Pi",
+            Self::Agy => "Antigravity",
         }
     }
 
@@ -48,6 +51,7 @@ impl Agent {
                 Self::Claude => claude::configure(&mut command, &prompt, &effort),
                 Self::Codex => codex::configure(&mut command, &prompt, &effort),
                 Self::Pi => pi::configure(&mut command, &prompt, &effort),
+                Self::Agy => agy::configure(&mut command, &effort),
             }
             if !model.is_empty() {
                 command.args(["--model", &model]);
@@ -76,18 +80,27 @@ impl Agent {
 impl Process {
     pub(super) async fn stream(
         mut self,
-        text: &str,
+        system_prompt: &str,
+        messages: &[Message],
         cancel: &CancellationToken,
         emit: &mut impl FnMut(&str),
+        on_session: &mut impl FnMut(&str),
     ) -> Result<(), AiError> {
         if cancel.is_cancelled() {
             return Ok(());
         }
+        let input = match self.agent {
+            Agent::Agy => agy::encode_input(system_prompt, messages)?,
+            Agent::Claude | Agent::Codex | Agent::Pi => prompt::format_cli_input(messages),
+        };
         let mut child = self
             .command
             .spawn()
             .map_err(|e| AiError::Start(self.agent.name(), e))?;
-        run(self.agent, &mut child, text, cancel, TIMEOUT, emit).await
+        run(
+            self.agent, &mut child, &input, cancel, TIMEOUT, emit, on_session,
+        )
+        .await
     }
 }
 
@@ -98,11 +111,12 @@ async fn run(
     cancel: &CancellationToken,
     limit: Duration,
     emit: &mut impl FnMut(&str),
+    on_session: &mut impl FnMut(&str),
 ) -> Result<(), AiError> {
     let result = tokio::select! {
         biased;
         _ = cancel.cancelled() => Ok(()),
-        result = timeout(limit, exchange(agent, child, input, emit)) => result.unwrap_or(Err(AiError::Timeout)),
+        result = timeout(limit, exchange(agent, child, input, emit, on_session)) => result.unwrap_or(Err(AiError::Timeout)),
     };
     if child.id().is_some() {
         macos::stop_agent_group(child);
@@ -116,6 +130,7 @@ async fn exchange(
     child: &mut Child,
     input: &str,
     emit: &mut impl FnMut(&str),
+    on_session: &mut impl FnMut(&str),
 ) -> Result<(), AiError> {
     let mut stdin = child.stdin.take().ok_or(AiError::InvalidStream)?;
     let stdout = child.stdout.take().ok_or(AiError::InvalidStream)?;
@@ -124,7 +139,7 @@ async fn exchange(
     // Defer EOF and broken-pipe errors to preserve the CLI's startup diagnostics.
     let (write, decoder, diagnostic) = tokio::try_join!(
         async move { Ok::<_, AiError>(stdin.write_all(input.as_bytes()).await) },
-        read_output(agent, stdout, emit),
+        read_output(agent, stdout, emit, on_session),
         read_diagnostic(stderr),
     )?;
     if !child.wait().await?.success() {
@@ -135,6 +150,7 @@ async fn exchange(
         Decoder::Claude(state) => state.finish(),
         Decoder::Codex(state) => state.finish(),
         Decoder::Pi(state) => state.finish(),
+        Decoder::Agy(state) => state.finish(),
     }
 }
 
@@ -142,18 +158,21 @@ enum Decoder {
     Claude(claude_stream::Decoder),
     Codex(codex_stream::Decoder),
     Pi(pi_stream::Decoder),
+    Agy(agy_stream::Decoder),
 }
 
 async fn read_output(
     agent: Agent,
     stdout: ChildStdout,
     emit: &mut impl FnMut(&str),
+    on_session: &mut impl FnMut(&str),
 ) -> Result<Decoder, AiError> {
     let mut reader = BufReader::new(stdout);
     let mut decoder = match agent {
         Agent::Claude => Decoder::Claude(Default::default()),
         Agent::Codex => Decoder::Codex(Default::default()),
         Agent::Pi => Decoder::Pi(Default::default()),
+        Agent::Agy => Decoder::Agy(Default::default()),
     };
     let mut line = Vec::new();
     loop {
@@ -172,6 +191,7 @@ async fn read_output(
             Decoder::Claude(state) => state.line(&line, emit),
             Decoder::Codex(state) => state.line(&line, emit),
             Decoder::Pi(state) => state.line(&line, emit),
+            Decoder::Agy(state) => state.line(&line, emit, on_session),
         }?;
     }
 }
@@ -225,6 +245,7 @@ mod tests {
             &CancellationToken::new(),
             Duration::from_secs(5),
             &mut |s| output.push_str(s),
+            &mut |_| {},
         )
         .await
         .unwrap();
@@ -238,6 +259,7 @@ mod tests {
         let cancel = CancellationToken::new();
         let input = "a".repeat(1024 * 1024);
         let mut emit = |_: &str| panic!();
+        let mut on_session = |_: &str| {};
         let (result, _) = tokio::join!(
             run(
                 Agent::Claude,
@@ -245,7 +267,8 @@ mod tests {
                 &input,
                 &cancel,
                 Duration::from_secs(5),
-                &mut emit
+                &mut emit,
+                &mut on_session,
             ),
             async {
                 tokio::time::sleep(Duration::from_millis(20)).await;
@@ -266,6 +289,7 @@ mod tests {
             &CancellationToken::new(),
             Duration::from_millis(20),
             &mut |_| panic!(),
+            &mut |_| {},
         )
         .await;
         assert!(matches!(result, Err(AiError::Timeout)));

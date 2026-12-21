@@ -69,6 +69,9 @@ fn prepare(kind: ProviderKind, bin: &str) -> Result<(Command, tempfile::TempDir)
             ])
             .stdin(Stdio::piped());
         }
+        ProviderKind::Agy => {
+            cmd.arg("models");
+        }
         ProviderKind::OpenAi => return Err(FAILED),
     }
     Ok((cmd, workspace))
@@ -112,6 +115,16 @@ async fn exchange(kind: ProviderKind, child: &mut Child) -> Result<Vec<u8>, &'st
     Ok(bytes)
 }
 
+fn exchange_timeout(kind: ProviderKind) -> Duration {
+    match kind {
+        // `agy models` boots an embedded server and fetches available models remotely.
+        ProviderKind::Agy => Duration::from_secs(30),
+        ProviderKind::Codex | ProviderKind::Claude | ProviderKind::Pi | ProviderKind::OpenAi => {
+            Duration::from_secs(8)
+        }
+    }
+}
+
 pub async fn list(
     kind: ProviderKind,
     command: String,
@@ -131,7 +144,7 @@ pub async fn list(
     let result = tokio::select! {
         biased;
         _ = cancel.cancelled() => Err(CANCELLED),
-        result = timeout(Duration::from_secs(8), exchange(kind, &mut child)) =>
+        result = timeout(exchange_timeout(kind), exchange(kind, &mut child)) =>
             result.unwrap_or(Err("读取模型列表超时。")),
     };
     if child.id().is_some() {
@@ -178,6 +191,12 @@ case "$1" in
     echo '{"type":"ready"}'
     echo '{"id":"pluck-models","type":"response","command":"get_available_models","success":true,"data":{"models":[{"provider":"custom","id":"test"}]}}'
     ;;
+  models)
+    : > "$0.input"
+    echo 'Fetching available models...'
+    printf 'gemini-4-neon-high\tGemini Neon (High)\n'
+    printf 'gemini-4-neon-low\tGemini Neon (Low)\n'
+    ;;
 esac
 cat >> "$0.input"
 "#,
@@ -205,6 +224,7 @@ cat >> "$0.input"
                     "rpc",
                 ][..],
             ),
+            (ProviderKind::Agy, &[][..], &["models"][..]),
         ] {
             let models = list(kind, command.clone(), CancellationToken::new())
                 .await
